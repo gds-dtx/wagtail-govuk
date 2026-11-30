@@ -1,6 +1,6 @@
 
 from django.conf import settings
-from wagtail.admin.panels import FieldPanel, InlinePanel
+from wagtail.admin.panels import FieldPanel, InlinePanel, MultiFieldPanel
 from wagtail.models import Page
 
 
@@ -77,12 +77,32 @@ def base_settings_panels() -> list:
     ]
 
 
+def hero_style_panels() -> list:
+    """The hero style, and what "Hero styling" draws."""
+    return [
+        FieldPanel("hero_style"),
+        MultiFieldPanel(
+            [
+                FieldPanel("hero_background_colour"),
+                FieldPanel("hero_text_colour"),
+                FieldPanel("hero_icon"),
+                FieldPanel("hero_icon_svg"),
+                FieldPanel("hero_html"),
+                FieldPanel("hero_css_classes"),
+                FieldPanel("hero_on_this_page"),
+            ],
+            heading="Hero styling options",
+            help_text="Used only when the hero style is Hero styling.",
+            classname="collapsed",
+        ),
+    ]
+
+
 def content_settings_panels() -> list:
     """Plain ``ContentPage`` settings: hero style, the shared panels, the card
     tag switches, heading navigation, tags. The hero-style dropdown is offered
     here only."""
-    return page_settings_panels() + [
-        FieldPanel("hero_style"),
+    return page_settings_panels() + hero_style_panels() + [
         FieldPanel("show_breadcrumbs"),
         FieldPanel("show_last_updated_date"),
         FieldPanel("show_page_content_metadata"),

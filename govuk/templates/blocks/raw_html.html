@@ -2,6 +2,6 @@
 {% comment %}
     An editor's own HTML, cleaned to the Raw HTML block's allowlist by
     raw_html_block, which also gives a table the same scrollable region as a
-    table block.
+    table block. heading_ids: as in text.html.
 {% endcomment %}
-{{ value|raw_html_block }}
+{% if heading_ids %}{{ value|raw_html_block|with_heading_ids:heading_ids }}{% else %}{{ value|raw_html_block }}{% endif %}

@@ -16,7 +16,7 @@
 {% else %}
     <div class="section-cards-container body-panel">
 {% endif %}
-                    {% if heading %}<h2 class="govuk-heading-m">{{ heading }}</h2>{% endif %}
+                    {% if heading %}<h2 class="govuk-heading-m"{% if heading_ids.0 %} id="{{ heading_ids.0 }}"{% endif %}>{{ heading }}</h2>{% endif %}
                     <div class="section-cards">
                         {% for card in cards %}
                             {% with card_link=card.link %}

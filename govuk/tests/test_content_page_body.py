@@ -196,6 +196,24 @@ class ContentPageBlockLayoutTests(_PageTestCase):
         self.assertIn(".body-banner--colour-ca357c{background-color:#ca357c}", html)
         self.assertNotIn('style="', html)
 
+    def test_warning_text_is_the_govuk_component(self):
+        """One paragraph sits in the <strong> without its <p>, as GOV.UK writes it."""
+        html = self._html(
+            self._publish(
+                [{"type": "warning_text", "value": "<p>This page contains only dummy content.</p>"}]
+            )
+        )
+
+        self.assertInHTML(
+            '<div class="govuk-warning-text">'
+            '<span class="govuk-warning-text__icon" aria-hidden="true">!</span>'
+            '<strong class="govuk-warning-text__text">'
+            '<span class="govuk-visually-hidden">Warning</span>'
+            "This page contains only dummy content."
+            "</strong></div>",
+            html,
+        )
+
     def test_a_page_holding_only_blocks_renders_them(self):
         html = self._html(self._publish([_text("<p>Only a block.</p>")]))
 

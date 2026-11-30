@@ -1,0 +1,32 @@
+{% load wagtailcore_tags govuk_filters %}
+{% comment %}
+    "Hero styling": a band across the page with the title, the intro, an
+    editor's HTML and an icon on the right (not on phones).
+
+    The colours are a nonced style sheet, as the CSP blocks style attributes.
+    Classes, colours, the icon and the HTML come from HeroStyleMixin's checked
+    values, never the stored ones.
+{% endcomment %}
+{% with style_sheet=hero.hero_style_sheet band_classes=hero.hero_band_classes icon=hero.hero_icon_markup hero_html=hero.hero_html_markup %}
+{% if style_sheet %}<style{% if csp_nonce %} nonce="{{ csp_nonce }}"{% endif %}>{{ style_sheet }}</style>{% endif %}
+<div class="masthead masthead--styled{% if band_classes %} {{ band_classes }}{% endif %}">
+    <div class="govuk-width-container">
+        <div class="govuk-grid-row masthead__row">
+            <div class="govuk-grid-column-two-thirds">
+                <h1 class="hero__title govuk-heading-xl{% if hero.hero_intro or hero.search_description or hero_html %} govuk-!-margin-bottom-4{% endif %}">{{ hero.hero_title|default:hero.title }}</h1>
+                {% if hero.hero_intro %}
+                    <div class="masthead__description govuk-body rich-text-content">{{ hero.hero_intro|richtext }}</div>
+                {% elif hero.search_description %}
+                    <p class="masthead__description govuk-body">{{ hero.search_description }}</p>
+                {% endif %}
+                {% if hero_html %}<div class="masthead__html rich-text-content">{{ hero_html }}</div>{% endif %}
+            </div>
+            {% if icon %}<div class="govuk-grid-column-one-third masthead__icon">{{ icon }}</div>{% endif %}
+        </div>
+    </div>
+</div>
+{% endwith %}
+{% if hero.shows_on_this_page and hero == self %}
+    {% content_body_layout self as hero_layout %}
+    {% if hero_layout.headings %}{% include "includes/on_this_page.html" with headings=hero_layout.headings %}{% endif %}
+{% endif %}

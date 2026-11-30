@@ -76,6 +76,8 @@ SigningPrivateKey = Ed25519PrivateKey | ec.EllipticCurvePrivateKey
 
 
 
+# No headings: they belong to the page outline, not inside a component.
+COMPONENT_RICH_TEXT_FEATURES = ["bold", "italic", "code", "link", "ul", "ol", "line-break"]
 FRAMEWORK_WELCOME_RICH_TEXT_FEATURES = [
     "bold",
     "italic",

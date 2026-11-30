@@ -1,0 +1,12 @@
+{% load wagtailcore_tags govuk_filters %}
+{% comment %}
+    GOV.UK warning text. One paragraph is drawn without its <p>, which has no
+    place in the <strong> and would bring the browser's margins with it.
+{% endcomment %}
+<div class="govuk-warning-text">
+    <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+    <strong class="govuk-warning-text__text">
+        <span class="govuk-visually-hidden">Warning</span>
+        {{ value|richtext|without_paragraph }}
+    </strong>
+</div>

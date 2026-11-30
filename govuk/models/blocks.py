@@ -4,9 +4,11 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import PurePosixPath
 
+from bs4 import BeautifulSoup
 from django.core.exceptions import ValidationError
 from django.template.loader import render_to_string
 from django.utils.safestring import mark_safe
+from django.utils.text import slugify
 from wagtail import blocks, hooks
 from wagtail.blocks import (
     ListBlockValidationError,
@@ -17,7 +19,11 @@ from wagtail.contrib.table_block.blocks import DEFAULT_TABLE_OPTIONS, TableBlock
 from wagtail.images.blocks import ImageChooserBlock
 from wagtail.snippets.blocks import SnippetChooserBlock
 
-from .constants import FRAMEWORK_WELCOME_RICH_TEXT_FEATURES, HEX_COLOR_VALIDATOR
+from .constants import (
+    COMPONENT_RICH_TEXT_FEATURES,
+    FRAMEWORK_WELCOME_RICH_TEXT_FEATURES,
+    HEX_COLOR_VALIDATOR,
+)
 from .raw_html import sanitise_raw_html
 
 # The name a row of cards is stored under in a content page's body.
@@ -59,6 +65,17 @@ class InsetTextBlock(blocks.RichTextBlock):
         icon = "warning"
         label = "Inset text"
         template = "blocks/framework_welcome_inset_text.html"
+
+
+class WarningTextBlock(blocks.RichTextBlock):
+    def __init__(self, **kwargs):
+        kwargs.setdefault("features", COMPONENT_RICH_TEXT_FEATURES)
+        super().__init__(**kwargs)
+
+    class Meta:
+        icon = "warning"
+        label = "Warning text"
+        template = "blocks/warning_text.html"
 
 
 class GovukTableBlock(TableBlock):
@@ -565,11 +582,11 @@ def validate_css_colour(value):
         )
 
 
-def _colour_class(kind: str, colour: str) -> str:
-    # Keyed on the colour, so cards of the same colour share a rule.
+def colour_class(base: str, kind: str, colour: str) -> str:
+    """A class for ``colour`` (from ``css_colour``), keyed on it so uses of one colour share a rule."""
     if colour.startswith("#"):
-        return f"visual-card__icon--{kind}-{colour[1:]}"
-    return f"visual-card__icon--{kind}-var{colour[len('var(-'):-1]}"
+        return f"{base}--{kind}-{colour[1:]}"
+    return f"{base}--{kind}-var{colour[len('var(-'):-1]}"
 
 
 @lru_cache(maxsize=1)
@@ -588,7 +605,7 @@ def wagtail_icon_choices():
 
 
 @lru_cache(maxsize=None)
-def _wagtail_icon_markup(name: str) -> str:
+def wagtail_icon_markup(name: str) -> str:
     template = _wagtail_icons().get(name)
     return render_to_string(template) if template else ""
 
@@ -604,7 +621,7 @@ _REPLACED_SVG_ATTRIBUTES = {
 ICON_SIZE = 60
 
 
-def _cleaned_svg(markup: str) -> str:
+def cleaned_svg(markup: str) -> str:
     """``markup`` cleaned to the Raw HTML allowlist, or "" if it is not one drawing."""
     cleaned = sanitise_raw_html(markup or "").strip()
     if not (cleaned.startswith("<svg") and cleaned.endswith("</svg>")):
@@ -612,13 +629,13 @@ def _cleaned_svg(markup: str) -> str:
     return cleaned
 
 
-def sized_icon(markup: str) -> str:
-    """A drawing at no more than ``ICON_SIZE`` square, hidden from screen readers.
+def sized_icon(markup: str, size: int = ICON_SIZE) -> str:
+    """A drawing at no more than ``size`` square, hidden from screen readers.
 
     A drawing with a size but no viewBox is given one, so it scales rather than
     being cropped. One without a fill takes the text colour.
     """
-    cleaned = _cleaned_svg(markup)
+    cleaned = cleaned_svg(markup)
     opening = _SVG_OPEN_RE.match(cleaned)
     if not opening:
         return ""
@@ -641,13 +658,16 @@ def sized_icon(markup: str) -> str:
     kept.setdefault("xmlns", "http://www.w3.org/2000/svg")
     kept.setdefault("fill", "currentColor")
     kept.update(
-        width=str(ICON_SIZE),
-        height=str(ICON_SIZE),
+        width=str(size),
+        height=str(size),
         focusable="false",
     )
     kept["aria-hidden"] = "true"
     opening_tag = "<svg " + " ".join(f'{name}="{value}"' for name, value in kept.items()) + ">"
     return mark_safe(opening_tag + cleaned[opening.end() :])
+
+
+_CARD_ICON = "visual-card__icon"
 
 
 class VisualCardStructValue(StructValue):
@@ -665,7 +685,7 @@ class VisualCardStructValue(StructValue):
         if svg:
             return sized_icon(svg)
         name = self.get("icon") or ""
-        return sized_icon(_wagtail_icon_markup(name)) if name else ""
+        return sized_icon(wagtail_icon_markup(name)) if name else ""
 
     @property
     def colour(self):
@@ -679,9 +699,9 @@ class VisualCardStructValue(StructValue):
     def icon_classes(self):
         classes = []
         if self.background:
-            classes.append(_colour_class("background", self.background))
+            classes.append(colour_class(_CARD_ICON, "background", self.background))
         if self.colour:
-            classes.append(_colour_class("colour", self.colour))
+            classes.append(colour_class(_CARD_ICON, "colour", self.colour))
         return " ".join(classes)
 
     @property
@@ -689,11 +709,11 @@ class VisualCardStructValue(StructValue):
         rules = []
         if self.background:
             rules.append(
-                f".{_colour_class('background', self.background)}"
+                f".{colour_class(_CARD_ICON, 'background', self.background)}"
                 f"{{background-color:{self.background}}}"
             )
         if self.colour:
-            rules.append(f".{_colour_class('colour', self.colour)} svg{{fill:{self.colour}}}")
+            rules.append(f".{colour_class(_CARD_ICON, 'colour', self.colour)} svg{{fill:{self.colour}}}")
         return rules
 
 
@@ -764,7 +784,7 @@ class VisualCardBlock(blocks.StructBlock):
                         )
                     }
                 )
-            cleaned = _cleaned_svg(svg)
+            cleaned = cleaned_svg(svg)
             if not cleaned:
                 raise StructBlockValidationError(
                     block_errors={
@@ -827,6 +847,7 @@ class ContentBodyBlock(blocks.StreamBlock):
     visual_cards = VisualCardsBlock()
     banner = BannerBlock()
     inset_text = InsetTextBlock(features=FRAMEWORK_WELCOME_RICH_TEXT_FEATURES)
+    warning_text = WarningTextBlock()
     raw_html = BodyRawHtmlBlock()
 
     class Meta:
@@ -850,13 +871,17 @@ class BodySegment:
 @dataclass
 class BodyLayout:
     segments: list[BodySegment]
+    # The level 2 headings, {"text", "id"}, when the page lists them.
+    headings: list[dict] = field(default_factory=list)
 
     @property
     def full_width(self) -> bool:
         return any(segment.full_width for segment in self.segments)
 
 
-def body_layout(stream, *, allow_full_width: bool, visible_cards=None) -> BodyLayout:
+def body_layout(
+    stream, *, allow_full_width: bool, visible_cards=None, heading_ids: bool = False
+) -> BodyLayout:
     """Group a body stream into the segments its template lays out.
 
     A card row or banner spans the page only where ``allow_full_width`` says
@@ -867,6 +892,9 @@ def body_layout(stream, *, allow_full_width: bool, visible_cards=None) -> BodyLa
     the stream (see ``govuk.models.cards``). A row it leaves without a card is
     not laid out at all, heading and all. ``first_cards`` marks the
     first row that is, where the filter control goes.
+
+    With ``heading_ids`` each item also carries the ids its h2s are given, and
+    the layout the headings, for the "On this page" links.
     """
     segments: list[BodySegment] = []
     seen_cards = False
@@ -890,5 +918,61 @@ def body_layout(stream, *, allow_full_width: bool, visible_cards=None) -> BodyLa
             segments[-1].items.append(item)
         else:
             segments.append(BodySegment(full_width=False, items=[item]))
-    return BodyLayout(segments=segments)
+    layout = BodyLayout(segments=segments)
+    if heading_ids:
+        layout.headings = _give_headings_ids(
+            [item for segment in segments for item in segment.items]
+        )
+    return layout
+
+
+# Ids the page around a body uses already.
+_PAGE_IDS = frozenset(
+    {
+        "back-to-top", "body-tag-filter", "contents", "main-content", "navigation",
+        "page-feedback", "update-history",
+    }
+)
+
+
+def _block_h2s(child) -> tuple[list[tuple[str, str]], set[str]]:
+    """Each h2 a block draws, as (text, id it has), and every id in its HTML."""
+    if child.block_type in (CARD_ROW_BLOCK_TYPE, "banner"):
+        heading = (child.value.get("heading") or "").strip()
+        return ([(heading, "")] if heading else []), set()
+    if child.block_type == "text":
+        html = child.value.source
+    elif child.block_type == "raw_html":
+        # As raw_html_block will draw it.
+        html = sanitise_raw_html(str(child.value or ""))
+    else:
+        return [], set()
+    soup = BeautifulSoup(html, "html.parser")
+    h2s = [(h2.get_text(" ", strip=True), h2.get("id") or "") for h2 in soup.find_all("h2")]
+    return h2s, {tag["id"] for tag in soup.find_all(id=True)}
+
+
+def _give_headings_ids(items) -> list[dict]:
+    """Ids for every h2 the items draw, on ``item["heading_ids"]``; the headings listed.
+
+    An id written in Raw HTML is kept, and no new id takes one already on the page.
+    """
+    found = [_block_h2s(item["block"]) for item in items]
+    taken = set(_PAGE_IDS).union(*(ids for _h2s, ids in found))
+    headings = []
+    for item, (h2s, _ids) in zip(items, found):
+        new_ids = []
+        for text, anchor in h2s:
+            new_id = ""
+            if not anchor and text:
+                base = slugify(text) or "section"
+                new_id, number = base, 2
+                while new_id in taken:
+                    new_id, number = f"{base}-{number}", number + 1
+                taken.add(new_id)
+            new_ids.append(new_id)
+            if text:
+                headings.append({"text": text, "id": anchor or new_id})
+        item["heading_ids"] = new_ids
+    return headings
 

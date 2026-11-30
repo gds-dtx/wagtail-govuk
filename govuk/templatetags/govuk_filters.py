@@ -1,8 +1,9 @@
+import re
 from urllib.parse import urlencode
 
 from django import template
 from django.urls import reverse
-from django.utils.html import format_html
+from django.utils.html import escape, format_html
 from django.utils.safestring import mark_safe
 from wagtail.rich_text import expand_db_html
 
@@ -108,7 +109,39 @@ def content_body_layout(context, page):
         getattr(page, "body", None),
         allow_full_width=not has_sidebar,
         visible_cards=card_filter.visible_cards if card_filter else None,
+        heading_ids=bool(getattr(page, "shows_on_this_page", False)),
     )
+
+
+_ONE_PARAGRAPH_RE = re.compile(r"\s*<p\b[^>]*>(.*?)</p>\s*", re.DOTALL | re.IGNORECASE)
+
+
+@register.filter
+def without_paragraph(html):
+    """``html``'s contents if it is one paragraph, else ``html`` as it is."""
+    match = _ONE_PARAGRAPH_RE.fullmatch(str(html or ""))
+    if not match or re.search(r"<p\b", match.group(1), re.IGNORECASE):
+        return html
+    return mark_safe(match.group(1))
+
+
+_H2_OPEN_RE = re.compile(r'<h2\b((?:[^>"]|"[^"]*")*)>', re.IGNORECASE)
+
+
+@register.filter
+def with_heading_ids(html, ids):
+    """``html`` with ``ids`` on its h2s, in order. "" leaves one as it is."""
+    if not ids:
+        return html
+    remaining = iter(ids)
+
+    def add_id(match):
+        anchor = next(remaining, "")
+        if not anchor or re.search(r"\sid\s*=", match.group(1)):
+            return match.group(0)
+        return f'<h2 id="{escape(anchor)}"{match.group(1)}>'
+
+    return mark_safe(_H2_OPEN_RE.sub(add_id, str(html)))
 
 
 @register.simple_tag

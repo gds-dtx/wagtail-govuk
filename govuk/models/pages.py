@@ -1,8 +1,13 @@
 
+import re
+
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
+from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models.functions import Coalesce
+from django.utils.safestring import mark_safe
 from modelcluster.contrib.taggit import ClusterTaggableManager
 from wagtail.admin.panels import FieldPanel, InlinePanel
 from wagtail.fields import RichTextField, StreamField
@@ -11,15 +16,26 @@ from wagtail.models import Page, Site
 from govuk.features import catalogue_enabled
 from govuk.utils import row_id_from_text
 
-from .blocks import ContentBodyBlock
+from .blocks import (
+    ContentBodyBlock,
+    cleaned_svg,
+    colour_class,
+    css_colour,
+    sized_icon,
+    validate_css_colour,
+    wagtail_icon_choices,
+    wagtail_icon_markup,
+)
 from .cards import filter_cards
 from .constants import THIS_SITE_SOURCE_FILTER
 from .content_discovery import ExternalContentItem
 from .panels import (
     base_content_panels,
     content_settings_panels,
+    hero_style_panels,
     page_settings_panels,
 )
+from .raw_html import sanitise_raw_html
 from .tags import (
     ContentPageTag,
     ExternalContentItemTag,
@@ -39,6 +55,11 @@ class HeroStyle(models.TextChoices):
     COMBINED = "combined", "Combined service navigation and hero styling"
 
 
+HERO_ICON_SIZE = 80
+_MASTHEAD = "masthead"
+_CLASS_NAME_RE = re.compile(r"-?[_A-Za-z][_A-Za-z0-9-]*")
+
+
 class HeroStyleMixin(models.Model):
     """A single ``hero_style`` choice in place of the old on/off hero toggles.
 
@@ -56,9 +77,138 @@ class HeroStyleMixin(models.Model):
         verbose_name="Hero style",
         help_text="How the hero (page title and intro) is shown at the top of the page.",
     )
+    # The rest are read only by "Hero styling". Blank, it is the plain band.
+    hero_background_colour = models.CharField(
+        max_length=80,
+        blank=True,
+        validators=[validate_css_colour],
+        verbose_name="Background colour",
+        help_text=(
+            "A hex colour such as #c0e3e0, or a custom property from Settings > "
+            "Customise > Extra CSS such as --architecture-light. Blank for the "
+            "site's secondary colour."
+        ),
+    )
+    hero_text_colour = models.CharField(
+        max_length=80,
+        blank=True,
+        validators=[validate_css_colour],
+        verbose_name="Text colour",
+        help_text="For the title, intro, HTML and icon, as for the background. Links keep theirs.",
+    )
+    hero_icon = models.CharField(
+        max_length=100,
+        blank=True,
+        choices=wagtail_icon_choices,
+        verbose_name="Icon",
+        help_text=(
+            "Shown to the right of the text, not on phones. One of Wagtail's "
+            "icons, or paste your own SVG below."
+        ),
+    )
+    hero_icon_svg = models.TextField(
+        blank=True,
+        verbose_name="Icon SVG",
+        help_text=(
+            "Paste the SVG code for a drawing, shown at up to 80 by 80 pixels. "
+            "Scripts, styles and links to other files are removed when you save."
+        ),
+    )
+    hero_html = models.TextField(
+        blank=True,
+        verbose_name="HTML",
+        help_text=(
+            "Shown below the intro, for markup the hero has no field for. Cleaned "
+            "as a Raw HTML block is."
+        ),
+    )
+    hero_css_classes = models.CharField(
+        max_length=255,
+        blank=True,
+        validators=[
+            RegexValidator(
+                r"^\s*(-?[_A-Za-z][_A-Za-z0-9-]*\s*)*$",
+                "Enter class names separated by spaces.",
+            )
+        ],
+        verbose_name="CSS classes",
+        help_text="Classes from Settings > Customise > Extra CSS for the band, separated by spaces.",
+    )
+    hero_on_this_page = models.BooleanField(
+        default=False,
+        verbose_name="Show “On this page”",
+        help_text="Below the hero, links to the page's level 2 headings.",
+    )
 
     class Meta:
         abstract = True
+
+    def clean(self):
+        super().clean()
+        svg = (self.hero_icon_svg or "").strip()
+        if svg:
+            if self.hero_icon:
+                raise ValidationError(
+                    {"hero_icon_svg": "Choose a Wagtail icon or paste an SVG, not both."}
+                )
+            cleaned = cleaned_svg(svg)
+            if not cleaned:
+                raise ValidationError(
+                    {
+                        "hero_icon_svg": (
+                            "Paste the code for one SVG drawing, from its opening "
+                            "svg tag to its closing one."
+                        )
+                    }
+                )
+            self.hero_icon_svg = cleaned
+        self.hero_html = sanitise_raw_html(self.hero_html or "").strip()
+
+    # What the styled hero draws, checked again here: an import skips ``clean``.
+
+    @property
+    def hero_band_classes(self) -> str:
+        classes = [
+            name
+            for name in (self.hero_css_classes or "").split()
+            if _CLASS_NAME_RE.fullmatch(name)
+        ]
+        background = css_colour(self.hero_background_colour)
+        text = css_colour(self.hero_text_colour)
+        if background:
+            classes.append(colour_class(_MASTHEAD, "background", background))
+        if text:
+            classes.append(colour_class(_MASTHEAD, "text", text))
+        return " ".join(classes)
+
+    @property
+    def hero_style_sheet(self) -> str:
+        rules = []
+        background = css_colour(self.hero_background_colour)
+        text = css_colour(self.hero_text_colour)
+        if background:
+            rules.append(
+                f".{colour_class(_MASTHEAD, 'background', background)}"
+                f"{{background-color:{background}}}"
+            )
+        if text:
+            band = f".{colour_class(_MASTHEAD, 'text', text)}"
+            # The Design System colours its text classes itself.
+            rules.append(f"{band},{band} .masthead__row :not(a,a *){{color:{text}}}")
+        return "".join(rules)
+
+    @property
+    def hero_icon_markup(self) -> str:
+        svg = (self.hero_icon_svg or "").strip()
+        if svg:
+            return sized_icon(svg, size=HERO_ICON_SIZE)
+        if self.hero_icon:
+            return sized_icon(wagtail_icon_markup(self.hero_icon), size=HERO_ICON_SIZE)
+        return ""
+
+    @property
+    def hero_html_markup(self) -> str:
+        return mark_safe(sanitise_raw_html(self.hero_html or "").strip())
 
     @property
     def hero_is_large_text(self) -> bool:
@@ -75,6 +225,10 @@ class HeroStyleMixin(models.Model):
     @property
     def hero_uses_masthead(self) -> bool:
         return self.hero_style in {HeroStyle.STYLED, HeroStyle.COMBINED}
+
+    @property
+    def shows_on_this_page(self) -> bool:
+        return self.hero_is_styled and self.hero_on_this_page
 
 
 class BreadcrumbMixin(models.Model):
@@ -334,8 +488,7 @@ class TagListingsPage(HeroStyleMixin, BreadcrumbMixin, Page):
         FieldPanel("free_text"),
     ]
 
-    settings_panels = page_settings_panels() + [
-        FieldPanel("hero_style"),
+    settings_panels = page_settings_panels() + hero_style_panels() + [
         FieldPanel("show_breadcrumbs"),
         FieldPanel("show_last_updated_date"),
         FieldPanel("show_page_content_metadata"),

@@ -3,5 +3,8 @@
     Through page_body, so a paragraph holding nothing but a link to a framework
     CSV becomes the attachment component. value.source is the stored HTML;
     page_body expands Wagtail's links itself.
+
+    heading_ids is there only where the page lists its headings ("On this
+    page"); a missing filter argument would raise, hence the if.
 {% endcomment %}
-{{ value.source|page_body }}
+{% if heading_ids %}{{ value.source|page_body|with_heading_ids:heading_ids }}{% else %}{{ value.source|page_body }}{% endif %}

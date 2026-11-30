@@ -19,4 +19,4 @@
         {% include "includes/card_tag_filter.html" with filter_id="body-tag-filter" %}
     {% endif %}
 {% endif %}
-{% include_block item.block with visible_cards=item.cards %}
+{% include_block item.block with visible_cards=item.cards heading_ids=item.heading_ids %}

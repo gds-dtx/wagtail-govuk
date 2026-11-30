@@ -36,6 +36,94 @@
 .masthead-breadcrumbs .hero {
     padding: 0;
 }
+/* "Hero styling": spaced as the body banners it replaced. Two classes, to win
+   over the .masthead rules at tablet width below. */
+.masthead.masthead--styled {
+    margin-top: 0;
+    margin-bottom: 15px;
+    padding-top: 2em;
+    padding-bottom: 2em;
+}
+
+/* The band's padding ends it: no margin under whatever comes last. */
+.masthead--styled .masthead__row > div > :last-child,
+.masthead--styled .masthead__row > div > :last-child > :last-child {
+    margin-bottom: 0;
+}
+
+/* Text on the left, the icon on the right and centred, from tablet width. */
+@media (min-width: 40.0625em) {
+    .masthead--styled .masthead__row {
+        display: flex;
+        align-items: center;
+    }
+
+    .masthead__icon {
+        display: flex;
+        justify-content: flex-end;
+    }
+}
+
+@media (max-width: 40.0525em) {
+    .masthead__icon {
+        display: none;
+    }
+}
+
+/* "On this page" under a styled hero: the links in a row. */
+.app-on-this-page {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 5px 20px;
+    padding: 0 0 15px;
+    border-bottom: 1px solid #b1b4b6;
+}
+
+/* govuk-body-s's margin opened a gap once the links wrapped. */
+.app-on-this-page__label {
+    margin: 0;
+}
+
+.app-on-this-page__list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 25px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.app-on-this-page__list li {
+    margin: 0;
+}
+
+/* Too narrow for one row: the label above, a link a line with a dash, as
+   GOV.UK's contents list. */
+@media (max-width: 59.99em) {
+    .app-on-this-page,
+    .app-on-this-page__list {
+        display: block;
+    }
+
+    .app-on-this-page__label {
+        display: block;
+        margin-bottom: 10px;
+    }
+
+    .app-on-this-page__list li {
+        position: relative;
+        padding-left: 25px;
+    }
+
+    .app-on-this-page__list li::before {
+        content: "—";
+        content: "—" / "";
+        position: absolute;
+        left: 0;
+    }
+}
+
 .masthead-breadcrumbs .govuk-breadcrumbs {
     margin-top: 0;
     margin-bottom: 0;

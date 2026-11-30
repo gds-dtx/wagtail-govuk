@@ -242,6 +242,8 @@
                     {% if hero.hero_title or hero.title %}
                         <h1 class="govuk-visually-hidden">{{ hero.hero_title|default:hero.title }}</h1>
                     {% endif %}
+                {% elif hero.hero_is_styled %}
+                    {% include "includes/hero_styled.html" %}
                 {% elif hero.hero_title or hero.title or hero.search_description or hero.hero_intro %}
                     {% if hero.hero_is_combined and breadcrumbs and show_breadcrumbs %}
                         <div class="masthead-breadcrumbs">
