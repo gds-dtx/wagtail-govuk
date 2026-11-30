@@ -15,6 +15,8 @@ from govuk.models import IndexedDocument, entry_page_models
 from .scope import describe
 
 MAX_CARDS = 6
+# Shown under "more matches", and never summarised.
+MAX_MORE_CARDS = 6
 
 
 def _local(url: str) -> str:

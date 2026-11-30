@@ -14,7 +14,7 @@ from django.conf import settings
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
 from django.template.loader import render_to_string
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils.cache import add_never_cache_headers
 from django.utils.html import format_html
 from django.views.decorators.csrf import csrf_exempt
@@ -37,7 +37,7 @@ from . import (
     usage,
 )
 from .access import make_access, may_use_claude, read_access
-from .cards import MAX_CARDS, cards_for
+from .cards import MAX_CARDS, MAX_MORE_CARDS, cards_for
 from .claude import get_claude
 from .search_area import EMPTY_ERROR, QUESTION_MAX_LENGTH, search_area
 
@@ -127,7 +127,8 @@ def find_matches(question: str, search_settings, *, use_claude: bool, signed_in:
                 hits = reranked.hits
     if hits is None:
         hits = [hit for hit in outcome.hits if is_close(hit, threshold, semantic=outcome.semantic)]
-    cards = cards_for(hits, request, limit=MAX_CARDS)
+    cards = cards_for(hits, request, limit=MAX_CARDS + MAX_MORE_CARDS)
+    cards, more_cards = cards[:MAX_CARDS], cards[MAX_CARDS:]
     ticket = ""
     if cards and claude is not None and search_settings.show_ai_summary and not usage.over_budget():
         ticket = summary.make_ticket(question, cards)
@@ -135,6 +136,7 @@ def find_matches(question: str, search_settings, *, use_claude: bool, signed_in:
         "AI search",
         extra={
             "results": len(cards),
+            "more_results": len(more_cards),
             "semantic": outcome.semantic,
             "ranking": ranking,
             "summary": bool(ticket),
@@ -142,7 +144,7 @@ def find_matches(question: str, search_settings, *, use_claude: bool, signed_in:
             "duration_ms": round((time.monotonic() - started) * 1000),
         },
     )
-    return {"cards": cards, "semantic": outcome.semantic, "summary_ticket": ticket}
+    return {"cards": cards, "more_cards": more_cards, "semantic": outcome.semantic, "summary_ticket": ticket}
 
 
 def matches_body(question, access, site) -> tuple[int, dict]:
@@ -241,6 +243,15 @@ def _home_hero(site):
     return home if getattr(home, "hero_is_combined", False) else None
 
 
+def _feedback_url() -> str:
+    """Its own referrer, so the question in /search/'s address is not kept with the feedback."""
+    try:
+        url = reverse("feedback")
+    except NoReverseMatch:  # FEATURE_FEEDBACK off
+        return ""
+    return f"{url}?{urlencode({'referrer': reverse('search'), 'feedback_type': 'content_request'})}"
+
+
 def _search_url(**fields) -> str:
     return f"{reverse('search')}?{urlencode(fields)}"
 
@@ -324,6 +335,7 @@ def search_page(request, search_settings):
             use_ai=use_ai,
         ),
         hero_page=hero_page,
+        feedback_url=_feedback_url(),
         summary_url=SUMMARY_PATH,
         summary_on=summary_ready and bool(context.get("deferred")),
         summary_needs_js=summary_ready and claude_allowed and not chose,

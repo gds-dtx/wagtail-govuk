@@ -14,7 +14,8 @@ from .scope import scopes_for
 
 logger = logging.getLogger(__name__)
 
-MAX_CHOSEN = 6
+# Past the close matches' hits, the rest are "more matches".
+MAX_CHOSEN = 12
 MAX_TOKENS = 4000
 
 OK, REFUSED, FAILED, OVER_BUDGET = "ok", "refused", "failed", "over_budget"
@@ -25,8 +26,6 @@ class Reranked:
     status: str
     hits: list = field(default_factory=list)
     in_scope: bool = True
-    # By document id, for the evaluation.
-    reasons: dict = field(default_factory=dict)
     tokens: int = 0
 
 
@@ -69,15 +68,12 @@ def rerank(question: str, hits: list, claude, *, site=None, check_budget: bool =
         cache.set(key, data, settings.AI_SEARCH_RERANK_CACHE_SECONDS)
 
     in_scope = bool(data.get("in_scope"))
-    chosen, reasons = [], {}
+    chosen = []
     for item in data.get("relevant") or []:
-        if not isinstance(item, dict):
-            continue
-        hit = by_key.get(str(item.get("id", "")).strip())
+        hit = by_key.get(item.strip()) if isinstance(item, str) else None
         if hit is None or hit in chosen:
             continue
         chosen.append(hit)
-        reasons[hit.document.pk] = str(item.get("why") or "")[:300]
         if len(chosen) >= MAX_CHOSEN:
             break
     if not in_scope:
@@ -94,4 +90,4 @@ def rerank(question: str, hits: list, claude, *, site=None, check_budget: bool =
             "duration_ms": round((time.monotonic() - started) * 1000),
         },
     )
-    return Reranked(OK, chosen, in_scope, reasons, tokens)
+    return Reranked(OK, chosen, in_scope, tokens)

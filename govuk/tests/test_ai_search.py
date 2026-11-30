@@ -8,13 +8,14 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from wagtail.models import Page, Site
 
 from govuk.ai_search import (
     MATCHES_PATH,
     access as access_module,
     claude as claude_module,
+    views,
 )
 from govuk.ai_search.access import make_access, read_access
 from govuk.ai_search.claude import FakeClaude
@@ -120,6 +121,19 @@ class SearchPageTests(WithFakeModel):
         html = self.client.get(self.url, {"question": "How do I take money from the public?"}).content.decode()
         self.assertIn('Published <time datetime="2026-01-06">6 January 2026</time>', html)
         self.assertIn("app-catalogue-card app-colour-19609f", html)
+
+    def test_under_the_results_a_link_to_say_what_is_missing(self):
+        html = self.client.get(self.url, {"question": "How do I take money from the public?"}).content.decode()
+        _, after = html.split('<h2 class="govuk-heading-l">Cannot find what you need?</h2>')
+        # Its own referrer, so the question in this page's address is not sent with it.
+        self.assertIn(
+            '<a class="govuk-link" href="/feedback/?referrer=%2Fsearch%2F&amp;feedback_type=content_request">'
+            "Tell us what is missing.</a>",
+            after,
+        )
+        self.assertNotIn("Cannot find what you need?", self.client.get(self.url).content.decode())  # not asked
+        with mock.patch("govuk.ai_search.views.reverse", side_effect=NoReverseMatch):
+            self.assertEqual(views._feedback_url(), "")  # FEATURE_FEEDBACK off
 
     def test_a_query_in_the_address_is_not_searched(self):
         html = self.client.get(self.url, {"query": "payments"}).content.decode()
@@ -712,10 +726,22 @@ class CatalogueCardTests(TestCase):
         # In the page, so cards ai-search.js adds later are coloured too.
         self.assertIn("li.app-colour-8f338e{", html)
 
-    def test_at_most_six_cards(self):
+    def test_at_most_six_close_matches_and_the_rest_are_more_matches(self):
         with mock.patch("govuk.ai_search.views.MAX_CARDS", 2):
             html = self._ask("hosted")
+        close, more = html.split('<details class="govuk-details app-ai-search-more">')
+        self.assertEqual(close.count('<li class="app-catalogue-card'), 2)
+        self.assertEqual(more.count('<li class="app-catalogue-card'), 1)
+        self.assertIn("1 more match</span>", more)
+        self.assertNotIn("not used in the summary", more)  # no summary without JavaScript
+
+    def test_more_matches_are_capped(self):
+        with mock.patch("govuk.ai_search.views.MAX_CARDS", 1), mock.patch("govuk.ai_search.views.MAX_MORE_CARDS", 1):
+            html = self._ask("hosted")
         self.assertEqual(html.count('<li class="app-catalogue-card'), 2)
+
+    def test_no_more_matches_when_all_are_close(self):
+        self.assertNotIn("app-ai-search-more", self._ask("external policy"))
 
     def test_nothing_close_offers_the_whole_catalogue(self):
         self.assertIn('href="/content/all/"', self._ask("zzzz qqqq"))
