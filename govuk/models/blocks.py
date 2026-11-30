@@ -1,9 +1,13 @@
 
+import re
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import PurePosixPath
 
 from django.core.exceptions import ValidationError
+from django.template.loader import render_to_string
 from django.utils.safestring import mark_safe
-from wagtail import blocks
+from wagtail import blocks, hooks
 from wagtail.blocks import (
     ListBlockValidationError,
     StructBlockValidationError,
@@ -535,6 +539,281 @@ class BannerBlock(blocks.StructBlock):
             )
         return value
 
+
+_CSS_PROPERTY_RE = re.compile(r"--([A-Za-z0-9_-]+)|var\(\s*--([A-Za-z0-9_-]+)\s*\)")
+
+
+def css_colour(value) -> str:
+    """``value`` as ``#rrggbb`` or ``var(--name)``, or "" if it is neither.
+
+    Checked again at render time: an import skips ``clean`` and this goes into CSS.
+    """
+    hex_colour = _hex_colour(value)
+    if hex_colour:
+        return hex_colour
+    match = _CSS_PROPERTY_RE.fullmatch(str(value or "").strip())
+    if not match:
+        return ""
+    return f"var(--{match.group(1) or match.group(2)})"
+
+
+def validate_css_colour(value):
+    if (value or "").strip() and not css_colour(value):
+        raise ValidationError(
+            "Enter a hex colour such as #12403c, or a CSS custom property such as "
+            "--library-light."
+        )
+
+
+def _colour_class(kind: str, colour: str) -> str:
+    # Keyed on the colour, so cards of the same colour share a rule.
+    if colour.startswith("#"):
+        return f"visual-card__icon--{kind}-{colour[1:]}"
+    return f"visual-card__icon--{kind}-var{colour[len('var(-'):-1]}"
+
+
+@lru_cache(maxsize=1)
+def _wagtail_icons() -> dict[str, str]:
+    """Every icon registered with Wagtail, name to template."""
+    templates = []
+    for register in hooks.get_hooks("register_icons"):
+        templates = register(templates)
+    return {PurePosixPath(template).stem: template for template in templates}
+
+
+def wagtail_icon_choices():
+    return [
+        (name, name.replace("-", " ").capitalize()) for name in sorted(_wagtail_icons())
+    ]
+
+
+@lru_cache(maxsize=None)
+def _wagtail_icon_markup(name: str) -> str:
+    template = _wagtail_icons().get(name)
+    return render_to_string(template) if template else ""
+
+
+_SVG_OPEN_RE = re.compile(r'<svg\b((?:[^>"]|"[^"]*")*)>')
+# nh3 writes every attribute double-quoted and escaped.
+_ATTRIBUTE_RE = re.compile(r'([^\s="]+)="([^"]*)"')
+# Set here rather than kept: the size, and what makes it a decoration.
+_REPLACED_SVG_ATTRIBUTES = {
+    "class", "focusable", "height", "id", "role", "tabindex", "title", "width",
+    "x", "y",
+}
+ICON_SIZE = 60
+
+
+def _cleaned_svg(markup: str) -> str:
+    """``markup`` cleaned to the Raw HTML allowlist, or "" if it is not one drawing."""
+    cleaned = sanitise_raw_html(markup or "").strip()
+    if not (cleaned.startswith("<svg") and cleaned.endswith("</svg>")):
+        return ""
+    return cleaned
+
+
+def sized_icon(markup: str) -> str:
+    """A drawing at no more than ``ICON_SIZE`` square, hidden from screen readers.
+
+    A drawing with a size but no viewBox is given one, so it scales rather than
+    being cropped. One without a fill takes the text colour.
+    """
+    cleaned = _cleaned_svg(markup)
+    opening = _SVG_OPEN_RE.match(cleaned)
+    if not opening:
+        return ""
+    attributes = dict(_ATTRIBUTE_RE.findall(opening.group(1)))
+    if "viewBox" not in attributes:
+        width, height = (
+            re.sub(r"px$", "", attributes.get(name, "").strip())
+            for name in ("width", "height")
+        )
+        try:
+            if float(width) > 0 and float(height) > 0:
+                attributes["viewBox"] = f"0 0 {width} {height}"
+        except ValueError:
+            pass
+    kept = {
+        name: value
+        for name, value in attributes.items()
+        if name not in _REPLACED_SVG_ATTRIBUTES and not name.startswith("aria-")
+    }
+    kept.setdefault("xmlns", "http://www.w3.org/2000/svg")
+    kept.setdefault("fill", "currentColor")
+    kept.update(
+        width=str(ICON_SIZE),
+        height=str(ICON_SIZE),
+        focusable="false",
+    )
+    kept["aria-hidden"] = "true"
+    opening_tag = "<svg " + " ".join(f'{name}="{value}"' for name, value in kept.items()) + ">"
+    return mark_safe(opening_tag + cleaned[opening.end() :])
+
+
+class VisualCardStructValue(StructValue):
+    @property
+    def url(self):
+        external_url = (self.get("external_url") or "").strip()
+        if external_url:
+            return external_url
+        page = self.get("page")
+        return (page.url or "") if page else ""
+
+    @property
+    def icon_markup(self):
+        svg = (self.get("icon_svg") or "").strip()
+        if svg:
+            return sized_icon(svg)
+        name = self.get("icon") or ""
+        return sized_icon(_wagtail_icon_markup(name)) if name else ""
+
+    @property
+    def colour(self):
+        return css_colour(self.get("icon_colour"))
+
+    @property
+    def background(self):
+        return css_colour(self.get("icon_background"))
+
+    @property
+    def icon_classes(self):
+        classes = []
+        if self.background:
+            classes.append(_colour_class("background", self.background))
+        if self.colour:
+            classes.append(_colour_class("colour", self.colour))
+        return " ".join(classes)
+
+    @property
+    def style_rules(self):
+        rules = []
+        if self.background:
+            rules.append(
+                f".{_colour_class('background', self.background)}"
+                f"{{background-color:{self.background}}}"
+            )
+        if self.colour:
+            rules.append(f".{_colour_class('colour', self.colour)} svg{{fill:{self.colour}}}")
+        return rules
+
+
+class VisualCardBlock(blocks.StructBlock):
+    title = blocks.CharBlock(required=True, max_length=120)
+    description = blocks.TextBlock(required=False, rows=2)
+    page = blocks.PageChooserBlock(required=False, label="Link to a page")
+    external_url = blocks.URLBlock(
+        required=False,
+        label="Or link to a URL",
+        help_text="Leave both blank for a card that is not a link.",
+    )
+    icon = blocks.ChoiceBlock(
+        choices=wagtail_icon_choices,
+        required=False,
+        search_index=False,
+        help_text="One of Wagtail's icons, or paste your own SVG below.",
+    )
+    icon_svg = blocks.TextBlock(
+        required=False,
+        search_index=False,
+        label="Icon SVG",
+        help_text=(
+            "Paste the SVG code for a drawing, shown at up to 60 by 60 pixels. Scripts, styles "
+            "and links to other files are removed when you save."
+        ),
+    )
+    icon_colour = blocks.CharBlock(
+        required=False,
+        max_length=80,
+        search_index=False,
+        validators=[validate_css_colour],
+        help_text=(
+            "A hex colour such as #12403c, or a custom property from Settings > "
+            "Customise > Extra CSS such as --library-dark. Parts of the drawing "
+            "with a fill of their own keep it."
+        ),
+    )
+    icon_background = blocks.CharBlock(
+        required=False,
+        max_length=80,
+        search_index=False,
+        validators=[validate_css_colour],
+        label="Icon background colour",
+        help_text="The square behind the icon, as for the icon colour.",
+    )
+
+    class Meta:
+        icon = "image"
+        label = "Card"
+        value_class = VisualCardStructValue
+
+    def clean(self, value):
+        value = super().clean(value)
+        if value.get("page") and (value.get("external_url") or "").strip():
+            raise StructBlockValidationError(
+                block_errors={
+                    "external_url": ValidationError("Link to a page or a URL, not both.")
+                }
+            )
+        svg = (value.get("icon_svg") or "").strip()
+        if svg:
+            if value.get("icon"):
+                raise StructBlockValidationError(
+                    block_errors={
+                        "icon_svg": ValidationError(
+                            "Choose a Wagtail icon or paste an SVG, not both."
+                        )
+                    }
+                )
+            cleaned = _cleaned_svg(svg)
+            if not cleaned:
+                raise StructBlockValidationError(
+                    block_errors={
+                        "icon_svg": ValidationError(
+                            "Paste the code for one SVG drawing, from its opening svg tag to its closing one."
+                        )
+                    }
+                )
+            value["icon_svg"] = cleaned
+        return value
+
+
+class VisualCardsStructValue(StructValue):
+    @property
+    def heading_tag(self):
+        # Never the stored value, which an import could have set to anything.
+        return "h2" if self.get("heading_level") == "h2" else "h3"
+
+    @property
+    def style_sheet(self):
+        rules = []
+        for card in self.get("cards") or []:
+            rules.extend(rule for rule in card.style_rules if rule not in rules)
+        return "".join(rules)
+
+
+class VisualCardsBlock(blocks.StructBlock):
+    """Cards with an icon beside the title and description, up to two to a row.
+
+    Kept in the text column, like raw HTML, rather than a band across the page.
+    """
+
+    cards = blocks.ListBlock(VisualCardBlock(), min_num=1, max_num=20)
+    heading_level = blocks.ChoiceBlock(
+        choices=[("h3", "Level 3"), ("h2", "Level 2")],
+        default="h3",
+        required=True,
+        search_index=False,
+        label="Card title heading level",
+        help_text="Level 3 under a heading in the text above; level 2 if there is none.",
+    )
+
+    class Meta:
+        icon = "image"
+        label = "Visual cards"
+        template = "blocks/visual_cards.html"
+        value_class = VisualCardsStructValue
+
+
 class ContentBodyBlock(blocks.StreamBlock):
     """Prose, tables, cards and banners, in whatever order the page needs them.
 
@@ -545,6 +824,7 @@ class ContentBodyBlock(blocks.StreamBlock):
     text = BodyTextBlock()
     table = SizedTableBlock()
     cards = CardRowBlock(label="Cards")
+    visual_cards = VisualCardsBlock()
     banner = BannerBlock()
     inset_text = InsetTextBlock(features=FRAMEWORK_WELCOME_RICH_TEXT_FEATURES)
     raw_html = BodyRawHtmlBlock()

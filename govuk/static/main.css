@@ -329,6 +329,100 @@ main > :nth-last-child(1 of .section-cards-container) {
   z-index: 2;
 }
 
+/* Visual cards: an icon beside each card's text, two to a row from tablet
+   width. Two classes each, to win over Extra CSS written for .section-card. */
+.section-cards.visual-cards {
+  grid-template-columns: 1fr;
+  row-gap: 0.75rem;
+  /* The line the Raw HTML these replace ended with (a <br>). Padding, as the
+     line kept the next margin from collapsing into it. */
+  padding-bottom: 25px;
+  padding-bottom: 1lh;
+}
+
+.section-card.visual-card {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 1rem;
+  border: 0;
+}
+
+.visual-card__icon {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 102px;
+  height: 102px;
+}
+
+.visual-card__content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.visual-card .govuk-body {
+  margin-bottom: 0;
+}
+
+/* Static, so the ::before covers the card rather than the link. */
+.section-card.visual-card a.visual-card__link {
+  position: static;
+}
+
+.visual-card__link::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.visual-card__link::after {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 10px;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  transform: rotate(45deg);
+  vertical-align: middle;
+}
+
+@media (min-width: 40.0625em) {
+  .section-cards.visual-cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 40.0525em) {
+  .section-cards.visual-cards {
+    gap: 0.75rem;
+  }
+
+  .section-card.visual-card {
+    gap: 12px;
+    padding: 0.75rem;
+  }
+
+  .visual-card__icon {
+    width: 64px;
+    height: 64px;
+  }
+
+  /* The drawing's width and height attributes are 60. */
+  .visual-card__icon svg {
+    width: 36px;
+    height: 36px;
+  }
+
+  /* Over the !important on govuk-!-margin-bottom-2. */
+  .visual-card .govuk-heading-m {
+    margin-bottom: 5px !important;
+  }
+}
+
 .govuk-header__logo--ukgov {
     width: 35px;
     height: 30px;

@@ -123,6 +123,8 @@ def block_markdown(block_type: str, value, links: Links | None = None) -> str:
         return html_text(str(value or ""))
     if block_type == "cards":
         return _cards_markdown(value, links)
+    if block_type == "visual_cards":
+        return _visual_cards_markdown(value, links)
     if block_type == "banner":
         return _banner_markdown(value, links)
     if block_type == "section":
@@ -179,6 +181,17 @@ def _cards_markdown(value, links: Links | None) -> str:
             lines.append(f"- **{label}**: {text}")
         elif label or text:
             lines.append(f"- **{label}**" if label else f"- {text}")
+    return "\n".join(lines)
+
+
+def _visual_cards_markdown(value, links: Links | None) -> str:
+    lines = []
+    for card in value.get("cards") or []:
+        title = (card.get("title") or "").strip()
+        url = _link_url(card, links)
+        text = _one_line(card.get("description") or "")
+        label = f"[{title}]({url})" if title and url else title
+        lines.append(f"- **{label}**: {text}" if text else f"- **{label}**")
     return "\n".join(lines)
 
 
