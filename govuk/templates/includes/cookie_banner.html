@@ -1,0 +1,42 @@
+{% load wagtailcore_tags %}
+{% comment %}
+    The Design System's cookie banner. Accept and Reject are real submit buttons
+    in a real form: without JavaScript the browser posts to /cookies/ and comes
+    back with ?cookie_consent= so the confirmation shows here; with it,
+    cookies.js posts in the background and swaps the messages in place.
+{% endcomment %}
+<div class="govuk-cookie-banner" id="cookie-banner" data-nosnippet role="region" aria-label="{{ banner.heading }}">
+    <form class="govuk-cookie-banner__message govuk-width-container js-cookie-banner-question"
+          method="post"
+          action="{% url 'govuk_cookies' %}"
+          {% if banner.confirmation %}hidden{% endif %}>
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.path }}">
+        <div class="govuk-grid-row">
+            <div class="govuk-grid-column-two-thirds">
+                <h2 class="govuk-cookie-banner__heading govuk-heading-m">{{ banner.heading }}</h2>
+                <div class="govuk-cookie-banner__content rich-text-content">{{ banner.body|richtext }}</div>
+            </div>
+        </div>
+        <div class="govuk-button-group">
+            <button type="submit" name="cookies" value="accept" class="govuk-button" data-module="govuk-button">Accept {{ banner.noun }} cookies</button>
+            <button type="submit" name="cookies" value="reject" class="govuk-button" data-module="govuk-button">Reject {{ banner.noun }} cookies</button>
+            <a class="govuk-link" href="{% url 'govuk_cookies' %}">View cookies</a>
+        </div>
+    </form>
+    {% for outcome, message in banner.messages %}
+        <div class="govuk-cookie-banner__message govuk-width-container js-cookie-banner-{{ outcome }}"
+             role="alert"
+             tabindex="-1"
+             {% if banner.confirmation != outcome %}hidden{% endif %}>
+            <div class="govuk-grid-row">
+                <div class="govuk-grid-column-two-thirds">
+                    <div class="govuk-cookie-banner__content rich-text-content">{{ message|richtext }}</div>
+                </div>
+            </div>
+            <div class="govuk-button-group">
+                <a href="{{ request.path }}" role="button" draggable="false" class="govuk-button js-cookie-banner-hide" data-module="govuk-button">Hide cookie message</a>
+            </div>
+        </div>
+    {% endfor %}
+</div>

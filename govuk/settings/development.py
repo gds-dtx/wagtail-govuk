@@ -37,7 +37,10 @@ FEATURE_FLAGS = {
     "FEEDBACK": True,
     "CATALOGUE": True,
     "AI": True,
+    "GOOGLE_ANALYTICS": True,
 }
+# base.py chose the CSP from its own flags.
+SECURE_CSP = with_google_analytics_csp(SECURE_CSP)
 
 # Serve AI search's service paths from Django so it works without run_service.
 AI_SEARCH_IN_DJANGO = True

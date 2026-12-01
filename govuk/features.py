@@ -14,3 +14,7 @@ def ai_enabled() -> bool:
 
 def content_index_enabled() -> bool:
     return ai_enabled()
+
+
+def google_analytics_enabled() -> bool:
+    return bool(settings.FEATURE_FLAGS.get("GOOGLE_ANALYTICS"))

@@ -81,6 +81,7 @@ from .content_index import (
     IndexedChunk,
     IndexedDocument,
 )
+from .cookies import AnalyticsSettings, CookieSettings
 from .feedback import Feedback, PageUsefulnessVote
 from .framework import (
     CapabilityFrameworkWordingSettings,
@@ -200,6 +201,8 @@ __all__ = [
     "IndexedChunk",
     "IndexedDocument",
     "SearchSettings",
+    "AnalyticsSettings",
+    "CookieSettings",
     "DEFAULT_JWT_LIFETIME",
     "EdDSAKeyPair",
     "EdDSAKeySettings",

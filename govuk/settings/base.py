@@ -536,6 +536,8 @@ FEATURE_FLAGS = {
     # Content index, MCP server and AI search. Off, publishing writes nothing
     # to the index.
     "AI": _bool_env("FEATURE_AI"),
+    # Settings > Analytics; Google's hosts join the CSP below.
+    "GOOGLE_ANALYTICS": _bool_env("FEATURE_GOOGLE_ANALYTICS"),
 }
 
 # Optional; lifts GitHub's unauthenticated limit (60 requests an hour) for
@@ -825,6 +827,32 @@ SECURE_CSP_ADMIN["connect-src"] = [
     *SECURE_CSP_ADMIN.get("connect-src", []),
     "https://releases.wagtail.org",
 ]
+
+
+def with_google_analytics_csp(csp: dict) -> dict:
+    """``csp`` plus Google's hosts for GA4; safe to apply twice.
+
+    https://developers.google.com/tag-platform/security/guides/csp
+    """
+    hosts = {
+        "script-src": ["https://*.googletagmanager.com"],
+        "img-src": ["https://*.google-analytics.com", "https://*.googletagmanager.com"],
+        "connect-src": [
+            "https://*.google-analytics.com",
+            "https://*.analytics.google.com",
+            "https://*.googletagmanager.com",
+        ],
+    }
+    return {
+        **csp,
+        **{key: list(dict.fromkeys([*csp.get(key, []), *extra])) for key, extra in hosts.items()},
+    }
+
+
+# After the admin's copy, as GA never loads there. A settings module that sets
+# its own FEATURE_FLAGS applies this again (development.py).
+if FEATURE_FLAGS["GOOGLE_ANALYTICS"]:
+    SECURE_CSP = with_google_analytics_csp(SECURE_CSP)
 
 # Allowed file extensions for documents in the document library.
 # This can be omitted to allow all files, but note that this may present a security risk

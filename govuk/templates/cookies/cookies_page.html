@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% comment %}
+    /cookies/, after the Design System's cookies page pattern. The text is the
+    editor's (Settings > Cookies); the tables and the form are built from the
+    modules that set cookies, so they stay true as modules are turned on and off.
+{% endcomment %}
+{% load wagtailcore_tags %}
+{% block title %}{{ page_heading }}{% endblock %}
+{% block content %}
+    <div class="govuk-width-container govuk-!-padding-bottom-6">
+        <div class="govuk-grid-row">
+            <div class="govuk-grid-column-two-thirds">
+                {% if saved %}
+                    <div class="govuk-notification-banner govuk-notification-banner--success"
+                         role="alert"
+                         aria-labelledby="cookies-saved-title"
+                         data-module="govuk-notification-banner">
+                        <div class="govuk-notification-banner__header">
+                            <h2 class="govuk-notification-banner__title" id="cookies-saved-title">Success</h2>
+                        </div>
+                        <div class="govuk-notification-banner__content">
+                            <p class="govuk-notification-banner__heading">You’ve set your cookie preferences.</p>
+                        </div>
+                    </div>
+                {% endif %}
+                <h1 class="govuk-heading-xl">{{ page_heading }}</h1>
+                {% if page_body %}<div class="govuk-body rich-text-content">{{ page_body|richtext }}</div>{% endif %}
+
+                {% comment %}
+                    Strictly necessary cookies come last, as on GOV.UK's own
+                    cookies page; with a form, inside it, above Save.
+                {% endcomment %}
+                {% if sections %}
+                    <form method="post" action="{% url 'govuk_cookies' %}" novalidate>
+                        {% csrf_token %}
+                        {% for section in sections %}
+                            <h2 class="govuk-heading-l">{{ section.category.heading }}</h2>
+                            {% for module, cookies in section.modules %}
+                                {{ module.description }}
+                                {% include "cookies/cookie_table.html" with caption=module.name|add:" cookies we use" cookies=cookies %}
+                            {% endfor %}
+                            <div class="govuk-form-group">
+                                <fieldset class="govuk-fieldset">
+                                    <legend class="govuk-fieldset__legend govuk-fieldset__legend--s">{{ section.category.question }}</legend>
+                                    <div class="govuk-radios" data-module="govuk-radios">
+                                        <div class="govuk-radios__item">
+                                            <input class="govuk-radios__input" id="cookies-{{ section.category.key }}" name="cookies-{{ section.category.key }}" type="radio" value="yes"{% if section.allowed %} checked{% endif %}>
+                                            <label class="govuk-label govuk-radios__label" for="cookies-{{ section.category.key }}">{{ section.category.yes_label }}</label>
+                                        </div>
+                                        <div class="govuk-radios__item">
+                                            <input class="govuk-radios__input" id="cookies-{{ section.category.key }}-no" name="cookies-{{ section.category.key }}" type="radio" value="no"{% if not section.allowed %} checked{% endif %}>
+                                            <label class="govuk-label govuk-radios__label" for="cookies-{{ section.category.key }}-no">{{ section.category.no_label }}</label>
+                                        </div>
+                                    </div>
+                                </fieldset>
+                            </div>
+                        {% endfor %}
+                        {% include "cookies/strictly_necessary.html" %}
+                        <button type="submit" class="govuk-button" data-module="govuk-button">Save cookie settings</button>
+                    </form>
+                {% else %}
+                    {% include "cookies/strictly_necessary.html" %}
+                {% endif %}
+            </div>
+        </div>
+    </div>
+{% endblock %}

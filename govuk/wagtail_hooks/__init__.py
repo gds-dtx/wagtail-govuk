@@ -23,8 +23,12 @@ from wagtail import hooks
 from wagtail.contrib.settings.models import register_setting
 from wagtail.snippets.models import register_snippet
 
-from govuk.features import catalogue_enabled
-from govuk.models import CapabilityFrameworkWordingSettings, SidebarSettings
+from govuk.features import catalogue_enabled, google_analytics_enabled
+from govuk.models import (
+    AnalyticsSettings,
+    CapabilityFrameworkWordingSettings,
+    SidebarSettings,
+)
 
 from . import admin_views, catalogue  # noqa: F401  (imported for their hook registrations)
 from .rich_text import (
@@ -109,3 +113,5 @@ if settings.FEATURE_FLAGS.get("FEEDBACK"):
     _register_snippet_if_needed(FeedbackViewSet)
 if catalogue_enabled():
     _register_snippet_if_needed(ContentCatalogueViewSetGroup)
+if google_analytics_enabled():
+    register_setting(AnalyticsSettings, icon="view", order=7)

@@ -16,6 +16,7 @@ from govuk.api import (
     api_root_view,
     api_router,
 )
+from govuk.cookies.views import cookies_view
 from govuk.mcp import views as mcp_views
 from govuk.view_robots import robots_txt_view
 from govuk.view_securitytxt import security_txt_view
@@ -109,6 +110,8 @@ urlpatterns = [
     # The "Is this page useful?" answer. Registered on every site; the view
     # answers 404 unless the site has the prompt switched on.
     path("page-feedback/", page_feedback_view, name="page_feedback"),
+    # Before the Wagtail catch-all, so it shadows a root page called "cookies".
+    path("cookies/", cookies_view, name="govuk_cookies"),
 ]
 
 if settings.FEATURE_FLAGS.get("FEEDBACK"):
