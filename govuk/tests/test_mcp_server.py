@@ -85,7 +85,7 @@ class ToolTests(TestCase):
         self.assertEqual(document.metadata["owner_organisation"], "Example Department")
 
     def test_a_section_address_names_the_section(self):
-        document = tools.get_document(url="/content/standards-and-policies/hosted-policy/#policy-statement")
+        document = tools.get_document(url="/content/hosted-policy/#policy-statement")
         self.assertEqual(document.requested_section, "1. Policy statement")
 
     def test_a_very_long_page_is_cut_short(self):

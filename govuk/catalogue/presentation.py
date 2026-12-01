@@ -353,7 +353,6 @@ def with_image_policy(response):
 def entry_context(entry, request, *, document) -> dict:
     """An entry's front page (``document`` is the entry) or a page within it."""
     from govuk.models import CatalogueLayout
-    from govuk.models.catalogue.vocabulary import GENERIC_LAYOUT
 
     vocab = vocabularies()
     is_front = document.pk == entry.pk
@@ -392,7 +391,7 @@ def entry_context(entry, request, *, document) -> dict:
             )
         context["policy_sections"] = sections
         html_parts.append(intro)
-    elif layout == GENERIC_LAYOUT:
+    elif layout == CatalogueLayout.GENERIC:
         # The template lays this out; rendered here only to find image origins.
         html, _ = render_blocks(entry.body, render_context)
         html_parts.append(html)

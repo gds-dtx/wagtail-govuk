@@ -24,6 +24,8 @@ def _entry(entry_id: str, **fields) -> bytes:
     }
     lines = [f"id: {entry_id}"]
     for key, value in body.items():
+        if value is None:
+            continue
         if isinstance(value, str) and "\n" in value:
             lines.append(f"{key}:")
             lines.extend(f"  {line}" for line in value.strip("\n").splitlines())
@@ -49,19 +51,19 @@ def catalogue_files() -> dict[str, bytes | None]:
         "vocabularies.yml": _dedent(
             """
             groups:
-              standards-and-policies:
-                label: Standards and policies
+              rules:
+                label: Rules
                 description: What is expected.
-              guidance:
-                label: Guidance
-              resources-and-tools:
-                label: Resources and tools
+              tools:
+                label: Tools
+              methods:
+                label: Methods
             types:
-              standard: {label: Standard, plural: Standards, layout: requirements, group: standards-and-policies}
-              policy: {label: Policy, plural: Policies, layout: policy, group: standards-and-policies, colour: "#8F338E"}
-              guidance: {label: Guidance, plural: Guidance, layout: guide, group: guidance}
-              method: {label: Method, plural: Methods, layout: steps, group: guidance}
-              product: {label: Product, plural: Products, layout: tool, group: resources-and-tools}
+              standard: {label: Standard, plural: Standards, layout: requirements}
+              policy: {label: Policy, plural: Policies, layout: policy, colour: "#8F338E"}
+              guidance: {label: Guidance, plural: Guidance, layout: guide}
+              method: {label: Method, plural: Methods, layout: steps}
+              product: {label: Product, plural: Products, layout: tool}
               blog: {label: Blog, layout: media}
             scope:
               public-sector: {label: Public sector}
@@ -78,6 +80,7 @@ def catalogue_files() -> dict[str, bytes | None]:
         "entries/hosted-standard.yml": _entry(
             "hosted-standard",
             type="standard",
+            groups="[rules, methods]",
             primary="true",
             tags="[cloud, security]",
             source="\n  type: hosted\n  name: tech.gov.uk\n  path: content/hosted-standard",
@@ -137,6 +140,7 @@ def catalogue_files() -> dict[str, bytes | None]:
         "entries/hosted-policy.yml": _entry(
             "hosted-policy",
             type="policy",
+            groups="[rules]",
             tags="[security]",
             source="\n  type: hosted\n  name: tech.gov.uk\n  path: content/hosted-policy",
         ),
@@ -177,12 +181,14 @@ def catalogue_files() -> dict[str, bytes | None]:
         "entries/repo-guide.yml": _entry(
             "repo-guide",
             type="guidance",
+            groups="[methods]",
             source="\n  type: repo\n  name: GitHub\n  path: example/guide-repo",
         ),
         # A method held here, with numbered steps and a reference page.
         "entries/hosted-method.yml": _entry(
             "hosted-method",
             type="method",
+            groups="[methods]",
             source="\n  type: hosted\n  name: tech.gov.uk\n  path: content/hosted-method",
         ),
         "content/hosted-method/guidance.yml": _dedent(
@@ -207,6 +213,7 @@ def catalogue_files() -> dict[str, bytes | None]:
         "entries/linked-tool.yml": _entry(
             "linked-tool",
             type="product",
+            groups="[tools]",
             version="v3",
             links=(
                 "\n  - title: Use it\n    url: https://tool.example.gov.uk/\n"
@@ -218,6 +225,7 @@ def catalogue_files() -> dict[str, bytes | None]:
         "entries/external-policy.yml": _entry(
             "external-policy",
             type="policy",
+            groups="[rules]",
             primary="true",
             source="\n  type: external\n  name: GOV.UK\n  path: https://www.gov.uk/guidance/external-policy",
         ),
@@ -225,16 +233,19 @@ def catalogue_files() -> dict[str, bytes | None]:
             "external-standard",
             title="Another standard",
             type="standard",
+            groups="[rules]",
             scope="government",
             professions="[architecture]",
             source="\n  type: external\n  name: GOV.UK\n  path: https://www.gov.uk/guidance/external-standard",
         ),
-        # Left out: a blog (no group), a draft, and one with mistakes.
+        # In no group, and for no profession: still in all content and search.
         "entries/a-blog.yml": _entry(
             "a-blog",
             type="blog",
+            professions=None,
             source="\n  type: external\n  name: Blog\n  path: https://blog.example.gov.uk/",
         ),
+        # Left out: a draft, and one with mistakes.
         "entries/a-draft.yml": _entry(
             "a-draft",
             type="standard",

@@ -29,6 +29,7 @@ from govuk.models import (
     ContentEntryGenericPage,
     ContentEntryGuidePage,
     ContentEntryRequirementsPage,
+    ContentEntryStepsPage,
     ContentGroupPage,
     ContentGuidePage,
     ContentMainPage,
@@ -73,7 +74,8 @@ class PlacementTests(TestCase):
 
     def test_each_level_goes_only_where_it_belongs(self):
         self.assertEqual(ContentGroupPage.allowed_parent_page_models(), [ContentMainPage])
-        self.assertEqual(ContentEntryGuidePage.allowed_parent_page_models(), [ContentGroupPage])
+        self.assertEqual(ContentEntryGuidePage.allowed_parent_page_models(), [ContentMainPage])
+        self.assertEqual(ContentGroupPage.allowed_subpage_models(), [])
         self.assertEqual(
             ContentRequirementPage.allowed_parent_page_models(), [ContentEntryRequirementsPage]
         )
@@ -110,7 +112,8 @@ class MainPageTests(CatalogueTestCase):
 
     def test_the_all_page_lists_every_entry_primary_first(self):
         response = self.get("all/")
-        self.assertEqual(response.context["result_count"], 7)
+        # The blog too, though it is in no group.
+        self.assertEqual(response.context["result_count"], 8)
         self.assertTrue(response.context["result_cards"][0]["primary"])
         self.assertEqual(self.get("all/", tag="security").context["result_count"], 2)
         self.assertEqual(
@@ -140,10 +143,10 @@ class MainPageTests(CatalogueTestCase):
 
     def test_counts_for_the_form_as_it_stands_come_as_json(self):
         cases = [
-            ("all/", {}, 7, ("type", "policy", 2)),
+            ("all/", {}, 8, ("type", "policy", 2)),
             ("all/", {"profession": "architecture"}, 1, ("type", "policy", 0)),
             ("all/", {"q": "another"}, 1, ("profession", "engineering", 0)),
-            ("standards-and-policies/", {"type": "standard"}, 2, ("type", "policy", 2)),
+            ("rules/", {"type": "standard"}, 2, ("type", "policy", 2)),
         ]
         for path, params, count, (name, value, option_count) in cases:
             with self.subTest(path=path, params=params):
@@ -174,12 +177,12 @@ class AllContentOnMainPageTests(CatalogueTestCase):
         self.page.all_content_location = ContentMainPage.AllContentLocation.ALL_PAGE
         self.page.save()
         self.assertNotIn("result_cards", self.get().context)
-        self.assertEqual(self.get("all/").context["result_count"], 7)
+        self.assertEqual(self.get("all/").context["result_count"], 8)
 
     def test_the_main_page_lists_every_entry_below_its_own_content(self):
         response = self.get()
         self.assertTemplateUsed(response, "govuk/content_page.html")
-        self.assertEqual(response.context["result_count"], 7)
+        self.assertEqual(response.context["result_count"], 8)
         html = response.content.decode()
         self.assertIn('<div class="govuk-width-container govuk-!-margin-bottom-6 app-catalogue" id="all-content">', html)
         # No heading of its own, so the cards are the level below the page's h1.
@@ -221,14 +224,14 @@ class AllContentOnMainPageTests(CatalogueTestCase):
         self.assertEqual(response["Location"], f"{self.base}?tag=security#all-content")
 
     def test_links_to_all_content_go_to_the_main_page(self):
-        self.assertContains(self.get("standards-and-policies/"), f'href="{self.base}#all-content"')
+        self.assertContains(self.get("rules/"), f'href="{self.base}#all-content"')
         self.assertEqual(_browse_url(), f"{self.base}#all-content")
 
 
 @override_settings(FEATURE_FLAGS=catalogue_flags())
 class GroupPageTests(CatalogueTestCase):
     def test_a_section_per_type_with_its_primary_entries_first(self):
-        response = self.get("standards-and-policies/")
+        response = self.get("rules/")
         self.assertEqual(response.status_code, 200)
         sections = [
             (s["title"], [(c["title"], c["primary"]) for c in s["cards"]])
@@ -244,9 +247,9 @@ class GroupPageTests(CatalogueTestCase):
         self.assertContains(response, "app-catalogue-card--primary")
 
     def test_cards_link_to_their_page_or_straight_to_the_source(self):
-        response = self.get("standards-and-policies/")
+        response = self.get("rules/")
         self.assertContains(response, 'href="https://www.gov.uk/guidance/external-policy"')
-        self.assertContains(response, f'href="{self.base}standards-and-policies/hosted-standard/"')
+        self.assertContains(response, f'href="{self.base}hosted-standard/"')
         self.assertContains(response, "Source: GOV.UK")
         hosted = next(
             card
@@ -257,7 +260,7 @@ class GroupPageTests(CatalogueTestCase):
         self.assertEqual(hosted["source_name"], "")
 
     def test_each_card_has_its_types_tag_and_colour(self):
-        response = self.get("standards-and-policies/")
+        response = self.get("rules/")
         html = response.content.decode()
         self.assertIn('<strong class="govuk-tag app-catalogue-card__tag">Policy</strong>', html)
         self.assertIn('<li class="app-catalogue-card app-colour-8f338e app-catalogue-card--primary">', html)
@@ -281,15 +284,15 @@ class GroupPageTests(CatalogueTestCase):
             last_published_at=datetime(2026, 3, 2, 17, tzinfo=timezone.utc),
         )
         self.assertContains(
-            self.get("standards-and-policies/"), 'Published <time datetime="2026-03-02">2 March 2026</time>'
+            self.get("rules/"), 'Published <time datetime="2026-03-02">2 March 2026</time>'
         )
         Page.objects.filter(pk=entry.pk).update(last_published_at=datetime(2026, 4, 5, tzinfo=timezone.utc))
         self.assertContains(
-            self.get("standards-and-policies/"), 'Last updated <time datetime="2026-04-05">5 April 2026</time>'
+            self.get("rules/"), 'Last updated <time datetime="2026-04-05">5 April 2026</time>'
         )
 
     def test_an_external_entrys_card_has_its_sources_date_or_none(self):
-        response = self.get("standards-and-policies/")
+        response = self.get("rules/")
         external = next(
             card for s in response.context["type_sections"] for card in s["cards"] if card["title"] == "External policy"
         )
@@ -299,7 +302,7 @@ class GroupPageTests(CatalogueTestCase):
             url="https://www.gov.uk/guidance/external-policy",
             source_updated_at=datetime(2025, 11, 20, 12, tzinfo=timezone.utc),
         )
-        html = self.get("standards-and-policies/").content.decode()
+        html = self.get("rules/").content.decode()
         self.assertIn(
             '<p class="govuk-body-s">Last updated <time datetime="2025-11-20">20 November 2025</time></p>\n'
             '            <p class="govuk-body-s">Source: GOV.UK</p>',
@@ -310,35 +313,58 @@ class GroupPageTests(CatalogueTestCase):
         ContentEntryRequirementsPage.objects.get(slug="hosted-standard").unpublish()
         titles = [
             c["title"]
-            for s in self.get("standards-and-policies/").context["type_sections"]
+            for s in self.get("rules/").context["type_sections"]
             for c in s["cards"]
         ]
         self.assertNotIn("Hosted standard", titles)
 
     def test_filters_and_search_narrow_the_cards(self):
-        response = self.get("standards-and-policies/", profession="architecture")
+        response = self.get("rules/", profession="architecture")
         titles = [c["title"] for s in response.context["type_sections"] for c in s["cards"]]
         self.assertEqual(titles, ["Another standard"])
-        response = self.get("standards-and-policies/", q="another")
+        response = self.get("rules/", q="another")
         self.assertEqual([c["title"] for c in response.context["result_cards"]], ["Another standard"])
 
+    def test_an_entry_is_listed_in_each_of_its_groups_at_one_address(self):
+        def cards(path):
+            return {
+                c["title"]: c["url"] for s in self.get(path).context["type_sections"] for c in s["cards"]
+            }
+
+        for path in ("rules/", "methods/"):
+            with self.subTest(path):
+                self.assertEqual(cards(path)["Hosted standard"], f"{self.base}hosted-standard/")
+        self.assertNotIn("Hosted standard", cards("tools/"))
+
+    def test_an_entry_in_no_group_is_in_none_of_them(self):
+        for path in ("rules/", "tools/", "methods/"):
+            with self.subTest(path):
+                self.assertNotContains(self.get(path), "A blog")
+
+    def test_taking_an_entry_out_of_a_group_unlists_it_there(self):
+        entry = ContentEntryRequirementsPage.objects.get(slug="hosted-standard")
+        entry.groups = [ContentGroupPage.objects.get(slug="methods")]
+        entry.save_revision().publish()
+        self.assertNotContains(self.get("rules/"), "Hosted standard")
+        self.assertContains(self.get("methods/"), "Hosted standard")
+
     def test_its_own_blocks_show_above_the_entries(self):
-        group = ContentGroupPage.objects.get(slug="guidance")
+        group = ContentGroupPage.objects.get(slug="methods")
         group.body = [{"type": "text", "value": "<p>Read these first.</p>"}]
         group.save_revision().publish()
-        self.assertContains(self.get("guidance/"), "Read these first.")
+        self.assertContains(self.get("methods/"), "Read these first.")
 
 
 @override_settings(FEATURE_FLAGS=catalogue_flags())
 class EntryPageTests(CatalogueTestCase):
     def test_an_external_entry_redirects_to_its_source(self):
-        response = self.get("standards-and-policies/external-policy/")
+        response = self.get("external-policy/")
         self.assertRedirects(
             response, "https://www.gov.uk/guidance/external-policy", fetch_redirect_response=False
         )
 
     def test_requirements_front_page_lists_the_numbered_points(self):
-        response = self.get("standards-and-policies/hosted-standard/")
+        response = self.get("hosted-standard/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             [(p["number"], p["title"], p["summary"]) for p in response.context["sequence"]],
@@ -347,38 +373,38 @@ class EntryPageTests(CatalogueTestCase):
         self.assertContains(response, "The introduction.")
         # The standard's link to a point became a page link, served as its address.
         self.assertContains(
-            response, f'href="{self.base}standards-and-policies/hosted-standard/first-point/"'
+            response, f'href="{self.base}hosted-standard/first-point/"'
         )
         self.assertEqual(
             [c["title"] for c in response.context["entry"]["related"]], ["External policy"]
         )
 
     def test_points_are_numbered_by_their_order_in_the_tree(self):
-        response = self.get("standards-and-policies/hosted-standard/second-point/")
+        response = self.get("hosted-standard/second-point/")
         self.assertEqual(response.context["caption"], "Hosted standard")
         self.assertEqual(response.context["sequence_previous"]["title"], "The first point")
         self.assertIsNone(response.context["sequence_next"])
         second = ContentRequirementPage.objects.get(slug="second-point")
         second.move(ContentRequirementPage.objects.get(slug="first-point"), pos="left")
-        response = self.get("standards-and-policies/hosted-standard/second-point/")
+        response = self.get("hosted-standard/second-point/")
         self.assertIsNone(response.context["sequence_previous"])
         self.assertEqual(response.context["sequence_number"], 1)
 
     def test_headings_get_anchors_and_a_contents_list(self):
-        response = self.get("guidance/repo-guide/alerting/")
+        response = self.get("repo-guide/alerting/")
         self.assertContains(response, '<h2 id="sending-alerts">Sending alerts</h2>', html=False)
         self.assertEqual(
             [item["anchor"] for item in response.context["contents"]], ["sending-alerts"]
         )
 
     def test_images_widen_the_content_security_policy_for_that_page_only(self):
-        response = self.get("standards-and-policies/hosted-standard/first-point/")
+        response = self.get("hosted-standard/first-point/")
         self.assertIn("https://assets.example.gov.uk", response.headers["Content-Security-Policy"])
-        response = self.get("standards-and-policies/hosted-standard/")
+        response = self.get("hosted-standard/")
         self.assertNotIn("assets.example.gov.uk", response.headers["Content-Security-Policy"])
 
     def test_a_policy_has_its_metadata_and_numbered_accordion_sections(self):
-        response = self.get("standards-and-policies/hosted-policy/")
+        response = self.get("hosted-policy/")
         self.assertContains(response, 'class="govuk-accordion app-catalogue-policy"')
         self.assertEqual(response.context["caption"], "Policy")
         self.assertEqual(
@@ -391,7 +417,7 @@ class EntryPageTests(CatalogueTestCase):
         self.assertContains(response, "1 January 2027")
 
     def test_a_guide_has_its_nested_side_navigation(self):
-        response = self.get("guidance/repo-guide/alerting/escalation/")
+        response = self.get("repo-guide/alerting/escalation/")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "app-guidance-nav__list--nested")
         self.assertEqual(
@@ -400,7 +426,7 @@ class EntryPageTests(CatalogueTestCase):
         )
 
     def test_steps_are_numbered_with_reference_pages_beside_them(self):
-        response = self.get("guidance/hosted-method/run/")
+        response = self.get("hosted-method/run/")
         self.assertEqual(response.context["caption"], "Step 2 of 2")
         self.assertEqual(response.context["sequence_previous"]["title"], "Prepare")
         self.assertEqual(
@@ -408,14 +434,14 @@ class EntryPageTests(CatalogueTestCase):
         )
 
     def test_a_methods_front_page_starts_at_its_first_step(self):
-        response = self.get("guidance/hosted-method/")
+        response = self.get("hosted-method/")
         self.assertContains(response, "govuk-button--start")
         self.assertContains(
-            response, f'href="{self.base}guidance/hosted-method/prepare/" role="button"', html=False
+            response, f'href="{self.base}hosted-method/prepare/" role="button"', html=False
         )
 
     def test_every_entry_page_ends_with_its_details(self):
-        response = self.get("guidance/hosted-method/")
+        response = self.get("hosted-method/")
         self.assertContains(response, "About this method")
         self.assertContains(
             response, '<strong class="app-catalogue-badge">Engineering</strong>', html=False
@@ -425,8 +451,15 @@ class EntryPageTests(CatalogueTestCase):
         )
         self.assertNotContains(response, "github.com/example/catalogue")
 
+    def test_an_entry_for_no_profession_has_no_professions_heading(self):
+        self.assertContains(self.get("hosted-method/"), ">Professions</p>", html=False)
+        entry = ContentEntryStepsPage.objects.get(slug="hosted-method")
+        entry.professions = []
+        entry.save_revision().publish()
+        self.assertNotContains(self.get("hosted-method/"), ">Professions</p>", html=False)
+
     def test_a_tool_page_comes_from_the_entry(self):
-        response = self.get("resources-and-tools/linked-tool/")
+        response = self.get("linked-tool/")
         self.assertContains(response, "v3")
         self.assertContains(response, 'href="https://tool.example.gov.uk/">Use it</a>', html=False)
         self.assertNotContains(response, "Not https")
@@ -450,21 +483,20 @@ class StyleSheetTests(CatalogueTestCase):
 class FlagOffTests(CatalogueTestCase):
     def test_nothing_is_served(self):
         for path in (
-            "", "all/", "guidance/", "standards-and-policies/hosted-standard/",
-            "standards-and-policies/hosted-standard/first-point/",
-            "standards-and-policies/external-policy/",
+            "", "all/", "methods/", "hosted-standard/",
+            "hosted-standard/first-point/",
+            "external-policy/",
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.get(path).status_code, 404)
-        for path in ("all/", "guidance/"):
+        for path in ("all/", "methods/"):
             with self.subTest(path=path, counts=True):
                 self.assertEqual(self.get(path, counts="1").status_code, 404)
 
     def test_no_catalogue_page_can_be_created(self):
-        group = ContentGroupPage.objects.first()
         self.assertFalse(ContentMainPage.can_create_at(self.root))
         self.assertFalse(ContentGroupPage.can_create_at(self.page))
-        self.assertFalse(ContentEntryGuidePage.can_create_at(group))
+        self.assertFalse(ContentEntryGuidePage.can_create_at(self.page))
 
     def test_its_pages_are_left_out_of_public_listings(self):
         self.assertFalse(
@@ -516,6 +548,19 @@ class AdminTests(CatalogueTestCase):
                 response = self.client.get(reverse("wagtailadmin_pages:edit", args=[page.pk]))
                 self.assertEqual(response.status_code, 200)
 
+    def test_an_entry_is_offered_only_its_own_catalogues_groups(self):
+        other = make_content_main_page(self.root, title="Other", slug="other")
+        other.add_child(instance=ContentGroupPage(title="Elsewhere", slug="elsewhere"))
+        self.client.force_login(self.admin)
+        entry = ContentEntryGuidePage.objects.get(slug="repo-guide")
+        for url in (
+            reverse("wagtailadmin_pages:edit", args=[entry.pk]),
+            reverse("wagtailadmin_pages:add", args=["govuk", "contententryguidepage", self.page.pk]),
+        ):
+            with self.subTest(url):
+                groups = self.client.get(url).context["form"].fields["groups"].queryset
+                self.assertEqual([g.slug for g in groups], ["rules", "tools", "methods"])
+
     def test_the_vocabulary_snippets_are_listed(self):
         self.client.force_login(self.admin)
         for model in ("cataloguetype", "cataloguescope", "catalogueprofession"):
@@ -545,7 +590,7 @@ class AdminTests(CatalogueTestCase):
             {"zip_file": SimpleUploadedFile("c.zip", archive, "application/zip")},
         )
         self.assertContains(response, "pages created")
-        self.assertTrue(ContentGroupPage.objects.child_of(other).filter(slug="guidance").exists())
+        self.assertTrue(ContentGroupPage.objects.child_of(other).filter(slug="methods").exists())
 
     def test_import_and_export_need_publish_permission(self):
         user = get_user_model().objects.create_user(username="nobody", password="x")
@@ -573,10 +618,10 @@ class GenericEntryTests(CatalogueTestCase):
 
     def setUp(self):
         super().setUp()
-        self.group = ContentGroupPage.objects.get(slug="resources-and-tools")
+        self.group = ContentGroupPage.objects.get(slug="tools")
         # A product: its type's own layout is the tool layout.
         self.type = CatalogueType.objects.get(key="product")
-        self.entry = self.group.add_child(
+        self.entry = self.page.add_child(
             instance=ContentEntryGenericPage(
                 title="Local architecture model",
                 slug="architecture-model",
@@ -586,6 +631,7 @@ class GenericEntryTests(CatalogueTestCase):
                 long_description="A guide to the public technology layers that deliver local services.",
                 owner_organisation="Government Digital Service",
                 body=BODY,
+                groups=[self.group],
             )
         )
         self.entry.save_revision().publish()
@@ -599,13 +645,13 @@ class GenericEntryTests(CatalogueTestCase):
                 self.entry.entry_type = CatalogueType.objects.get(key=key)
                 self.entry.clean()
         self.assertEqual(ContentEntryGenericPage.allowed_subpage_models(), [])
-        self.assertIn(ContentEntryGenericPage, ContentGroupPage.allowed_subpage_models())
+        self.assertIn(ContentEntryGenericPage, ContentMainPage.allowed_subpage_models())
 
     def test_the_add_view_offers_every_type(self):
         admin = get_user_model().objects.create_superuser("admin", "a@example.gov.uk", "x")
         self.client.force_login(admin)
         response = self.client.get(
-            reverse("wagtailadmin_pages:add", args=["govuk", "contententrygenericpage", self.group.pk])
+            reverse("wagtailadmin_pages:add", args=["govuk", "contententrygenericpage", self.page.pk])
         )
         for entry_type in CatalogueType.objects.all():
             self.assertContains(response, f'<option value="{entry_type.pk}">{entry_type.label}</option>', html=False)
@@ -674,7 +720,9 @@ class CatalogueSearchTests(CatalogueTestCase):
         self.assertEqual(labels, {point.get_parent().pk: "Standard", point.pk: "Standard"})
 
         items = self._suggest("standard")
-        self.assertIn({"text": "Another standard", "link": "/content/standards-and-policies/external-standard/", "type": "Standard"}, items)
+        self.assertIn({"text": "Another standard", "link": "/content/external-standard/", "type": "Standard"}, items)
+        # An entry in no group is found too.
+        self.assertIn({"text": "A blog", "link": "/content/a-blog/", "type": "Blog"}, self._suggest("blog"))
         items = self._suggest("first point")
         self.assertEqual(items[0]["text"], "The first point")
         self.assertEqual(items[0]["type"], "Standard")
@@ -692,12 +740,11 @@ class CatalogueSearchTests(CatalogueTestCase):
 
         items = self._suggest("standard")
         kinds = [item["type"] for item in items]
-        # ...but the box lists the site's own pages first, the group page
-        # among them, then the catalogue's entries in their relevance order.
+        # ...but the box lists the site's own pages first, then the
+        # catalogue's entries in their relevance order.
         self.assertEqual(kinds[: kinds.count("Page")], ["Page"] * kinds.count("Page"))
         texts = [item["text"] for item in items]
         self.assertIn("Writing for the site", texts[: kinds.count("Page")])
-        self.assertIn("Standards and policies", texts[: kinds.count("Page")])
         entries = [title for title in ranked if title in texts[kinds.count("Page") :]]
         self.assertEqual(texts[kinds.count("Page") :], entries)
 
