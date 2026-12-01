@@ -124,7 +124,7 @@ class SearchPageTests(WithFakeModel):
 
     def test_under_the_results_a_link_to_say_what_is_missing(self):
         html = self.client.get(self.url, {"question": "How do I take money from the public?"}).content.decode()
-        _, after = html.split('<h2 class="govuk-heading-l">Cannot find what you need?</h2>')
+        _, after = html.split('<h3 class="govuk-heading-m govuk-!-margin-top-3">Cannot find what you need?</h3>')
         # Its own referrer, so the question in this page's address is not sent with it.
         self.assertIn(
             '<a class="govuk-link" href="/feedback/?referrer=%2Fsearch%2F&amp;feedback_type=content_request">'
