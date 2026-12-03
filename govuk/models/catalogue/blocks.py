@@ -11,32 +11,21 @@ from ..blocks import (
     ContentBodyBlock,
     InsetTextBlock,
     SizedTableBlock,
+    WarningTextBlock,
 )
+from ..constants import COMPONENT_RICH_TEXT_FEATURES
 
 # The default features plus inline code, or an editor's first save strips the import's <code>.
 CATALOGUE_TEXT_FEATURES = [
     "h2", "h3", "h4", "bold", "italic", "code", "link", "ol", "ul", "hr",
     "line-break", "document-link", "image", "embed", "inset-text", "govuk-button",
 ]
-# No headings: they belong to the page outline, not inside a component.
-COMPONENT_RICH_TEXT_FEATURES = ["bold", "italic", "code", "link", "ul", "ol", "line-break"]
 
 
 class CatalogueTextBlock(BodyTextBlock):
     def __init__(self, **kwargs):
         kwargs.setdefault("features", CATALOGUE_TEXT_FEATURES)
         super().__init__(**kwargs)
-
-
-class WarningTextBlock(blocks.RichTextBlock):
-    def __init__(self, **kwargs):
-        kwargs.setdefault("features", COMPONENT_RICH_TEXT_FEATURES)
-        super().__init__(**kwargs)
-
-    class Meta:
-        icon = "warning"
-        label = "Warning text"
-        template = "blocks/catalogue/warning_text.html"
 
 
 class DetailsBlock(blocks.StructBlock):
@@ -64,7 +53,6 @@ class CodeBlock(blocks.StructBlock):
 class CatalogueBodyBlock(ContentBodyBlock):
     text = CatalogueTextBlock()
     inset_text = InsetTextBlock(features=COMPONENT_RICH_TEXT_FEATURES)
-    warning_text = WarningTextBlock()
     details = DetailsBlock()
     code = CodeBlock()
 

@@ -4,9 +4,11 @@ from django.conf import settings
 from django.http import Http404
 from wagtail.models import Page, Site
 
+from govuk import analytics, cookies
 from govuk.ai_search.search_area import search_area
 from govuk.features import ai_enabled, catalogue_enabled
 from govuk.models import (
+    CookieSettings,
     CustomiseSettings,
     ErrorPagesSettings,
     FooterSettings,
@@ -57,6 +59,8 @@ def navigation_and_breadcrumbs(request):
             "error_pages_settings": None,
             "search_settings": None,
             "ai_search": None,
+            "cookie_banner": None,
+            "google_analytics": None,
         }
 
     site_root = site.root_page.specific
@@ -109,6 +113,7 @@ def navigation_and_breadcrumbs(request):
 
     customise_settings = CustomiseSettings.for_site(site)
     search_settings = SearchSettings.for_site(site)
+    cookie_settings = CookieSettings.for_site(site)
 
     return {
         **template_context,
@@ -126,4 +131,6 @@ def navigation_and_breadcrumbs(request):
             is_home=bool(current_page and current_page.pk == site_root.pk),
             user=getattr(request, "user", None),
         ),
+        "cookie_banner": cookies.banner(request, site, cookie_settings),
+        "google_analytics": analytics.tag(request, site, cookie_settings),
     }

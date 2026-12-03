@@ -4,7 +4,8 @@ Reads ``catalogue.yml``, ``vocabularies.yml``, ``entries/*.yml`` and ``content/`
 
 - vocabularies -> type/scope/profession snippets and tags;
 - groups -> ``ContentGroupPage``s under the main page;
-- entries -> the entry page for their layout (external when they have no content);
+- entries -> the entry page for their layout (external when they have no content),
+  under the main page too, listed in the group pages their ``groups`` name;
 - a hosted or repo entry's Markdown -> its body and sub pages, in catalogue order.
 
 Pages are matched by slug under their parent, so a re-import finds them. Existing
@@ -25,6 +26,7 @@ from django.utils.text import slugify
 from .adapters import build_bundle
 from .bundle import GuidanceSyncError
 from .catalogue import read_catalogue
+from .colours import normalised
 from .fetch import fetch_files, resolve_commit
 from .markdown_blocks import markdown_to_blocks, split_sections
 from .render import LinkResolver, render_bundle
@@ -192,6 +194,10 @@ class _Importer:
                 if model is CatalogueType:
                     values["plural"] = value.get("plural") or ""
                     values["layout"] = value.get("layout") or "guide"
+                    # Left as it is when absent, so an older export keeps the chosen colour.
+                    colour = normalised(value.get("colour"))
+                    if colour:
+                        values["colour"] = colour
                 row = model.objects.filter(key=key).first()
                 if row is None:
                     model.objects.create(key=key, **values)
@@ -225,7 +231,7 @@ class _Importer:
             pages[key] = page
         return pages
 
-    def entry(self, record, group_page):
+    def entry(self, record, group_pages: dict):
         from govuk import models
 
         layout_models = {
@@ -239,7 +245,7 @@ class _Importer:
         model = layout_models.get(record.layout) if record.has_pages else None
         model = model or models.ContentEntryExternalPage
 
-        page = self._existing(model, group_page, record.id)
+        page = self._existing(model, self.main_page, record.id)
         self.entry_pages[record.id] = page
         if page is not None and not self.update_existing:
             self.result.skipped += 1
@@ -249,7 +255,8 @@ class _Importer:
             page = model(title=record.title, slug=record.id)
         self._entry_fields(page, record)
         if created:
-            self._add_child(group_page, page)
+            self._add_child(self.main_page, page)
+        page.groups.set([group_pages[key] for key in record.groups if key in group_pages])
         page.professions.set(models.CatalogueProfession.objects.filter(key__in=record.professions))
         page.topics.set(models.GovukTag.objects.filter(slug__in=record.tags))
         if record.source.get("type") in ("hosted", "repo") and model is not models.ContentEntryToolPage:
@@ -488,15 +495,11 @@ def import_catalogue(
         importer.vocabularies(catalogue.vocabularies)
         groups = importer.groups(catalogue.vocabularies)
     for record in catalogue.entries:
-        group = groups.get(record.group)
-        if group is None:
-            importer.result.warnings.append(f"{record.id}: group '{record.group}' is not defined")
-            continue
         counts = (importer.result.created, importer.result.updated, importer.result.skipped)
         slugs = {parent: set(taken) for parent, taken in importer.slugs.items()}
         try:
             with transaction.atomic():
-                importer.entry(record, group)
+                importer.entry(record, groups)
         except (GuidanceSyncError, ValidationError) as exc:
             # Rolled back, so restore the counts too.
             importer.result.created, importer.result.updated, importer.result.skipped = counts

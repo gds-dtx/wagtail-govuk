@@ -5,7 +5,7 @@ Lost on the round trip:
 - every entry with content is written as hosted, even if it came from a repo;
 - a guide's pages come back under one navigation heading;
 - blocks with no Markdown form (cards, banners) are written as HTML;
-- the ``featured`` list; a type's group is inferred from its entries.
+- the ``featured`` list.
 
 Published content is exported; a never-published entry is written from its
 latest draft as ``status: draft``, a never-published sub page is left out.
@@ -14,7 +14,6 @@ latest draft as ``status: draft``, a never-published sub page is left out.
 import io
 import posixpath
 import zipfile
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -90,14 +89,12 @@ class _Exporter:
             if not page.live:
                 page = page.get_latest_revision_as_object()
             entries.append(page)
-        group_slugs = {group.path: group.slug for group in groups}
-        entry_groups = {page.pk: group_slugs.get(page.path[: -page.steplen], "") for page in entries}
-
         self.result.files["catalogue.yml"] = self._catalogue()
-        self.result.files["vocabularies.yml"] = self._vocabularies(groups, entries, entry_groups)
+        self.result.files["vocabularies.yml"] = self._vocabularies(groups, entries)
         entry_ids = {page.pk for page in entries}
+        group_keys = {group.pk: group.slug for group in groups}
         for page in entries:
-            self.result.files[f"entries/{page.slug}.yml"] = self._entry(page, entry_ids)
+            self.result.files[f"entries/{page.slug}.yml"] = self._entry(page, entry_ids, group_keys)
             self.result.entries += 1
         return self.result
 
@@ -115,13 +112,8 @@ class _Exporter:
             }
         )
 
-    def _vocabularies(self, groups, entries, entry_groups) -> str:
+    def _vocabularies(self, groups, entries) -> str:
         from govuk.models import CatalogueProfession, CatalogueScope, CatalogueType
-
-        type_groups: dict[int, Counter] = {}
-        for page in entries:
-            if entry_groups[page.pk]:
-                type_groups.setdefault(page.entry_type_id, Counter())[entry_groups[page.pk]] += 1
 
         types = {}
         for entry_type in CatalogueType.objects.all():
@@ -131,15 +123,7 @@ class _Exporter:
             if entry_type.description:
                 value["description"] = entry_type.description
             value["layout"] = entry_type.layout
-            counts = type_groups.get(entry_type.pk)
-            if counts:
-                value["group"] = counts.most_common(1)[0][0]
-                if len(counts) > 1:
-                    self.result.warnings.append(
-                        f"{entry_type.key} entries are in {len(counts)} groups; the format "
-                        f"puts every entry of a type in one, so they are all in "
-                        f"'{value['group']}' on import"
-                    )
+            value["colour"] = entry_type.colour
             types[entry_type.key] = value
 
         tags = {}
@@ -170,7 +154,7 @@ class _Exporter:
             }
         )
 
-    def _entry(self, page, entry_ids) -> str:
+    def _entry(self, page, entry_ids, group_keys) -> str:
         from govuk.models import (
             ContentEntryExternalPage,
             ContentEntryGenericPage,
@@ -184,20 +168,24 @@ class _Exporter:
             "long_description": page.long_description,
             "type": page.entry_type.key,
         }
-        if isinstance(page, ContentEntryGenericPage):
+        groups = [group_keys[group.pk] for group in page.groups.all() if group.pk in group_keys]
+        if groups:
+            data["groups"] = sorted(groups, key=list(group_keys.values()).index)
+        if isinstance(page, ContentEntryGenericPage) and page.entry_type.layout != "generic":
             data["layout"] = "generic"
         if page.primary:
             data["primary"] = True
         data["scope"] = page.scope.key
         data["tags"] = [tag.slug for tag in page.topics.all()]
-        data["professions"] = [profession.key for profession in page.professions.all()]
+        professions = [profession.key for profession in page.professions.all()]
+        if professions:
+            data["professions"] = professions
         if page.withdrawn:
             data["status"] = "withdrawn"
         elif not page.live:
             data["status"] = "draft"
-        for name in ("tags", "professions"):
-            if not data[name]:
-                self.result.warnings.append(f"{page.slug}: has no {name}; the import skips it")
+        if not data["tags"]:
+            self.result.warnings.append(f"{page.slug}: has no tags; the import skips it")
         owner = {"organisation": page.owner_organisation}
         if page.owner_team:
             owner["team"] = page.owner_team

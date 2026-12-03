@@ -25,7 +25,7 @@
         <meta name="theme-color" content="#0b0c0c">
         <link rel="stylesheet" href="{% static 'govuk-frontend-6.0.0.min.css' %}" />
         <link rel="stylesheet" href="{% static 'main.css' %}" />
-        {% if catalogue_enabled or ai_enabled %}<link rel="stylesheet" href="{% static 'catalogue.css' %}" />{% endif %}
+        {% if catalogue_enabled or ai_enabled %}<link rel="stylesheet" href="{% static 'catalogue.css' %}" />{% catalogue_colours %}{% endif %}
         {% if ai_enabled %}<link rel="stylesheet" href="{% static 'ai-search.css' %}" />{% endif %}
         {% if additional_css %}
             {% for css_path in additional_css %}<link rel="stylesheet" href="{{ css_path }}" />{% endfor %}
@@ -60,6 +60,8 @@
         <script nonce="{{ csp_nonce }}">
     document.body.className += ' js-enabled' + ('noModule' in HTMLScriptElement.prototype ? ' govuk-frontend-supported' : '');
         </script>
+        {# Before the skip link, as the Design System places it. #}
+        {% if cookie_banner %}{% include "includes/cookie_banner.html" with banner=cookie_banner %}{% endif %}
         <a href="#main-content"
            class="govuk-skip-link"
            data-module="govuk-skip-link">Skip to main content</a>
@@ -242,6 +244,8 @@
                     {% if hero.hero_title or hero.title %}
                         <h1 class="govuk-visually-hidden">{{ hero.hero_title|default:hero.title }}</h1>
                     {% endif %}
+                {% elif hero.hero_is_styled %}
+                    {% include "includes/hero_styled.html" %}
                 {% elif hero.hero_title or hero.title or hero.search_description or hero.hero_intro %}
                     {% if hero.hero_is_combined and breadcrumbs and show_breadcrumbs %}
                         <div class="masthead-breadcrumbs">
@@ -413,6 +417,8 @@
         <script src="{% static 'accessible-autocomplete-3.0.2.min.js' %}"></script>
         <script type="module" src="{% static 'main.js' %}"></script>
         {% if ai_enabled %}<script type="module" src="{% static 'ai-search.js' %}"></script>{% endif %}
+        {% if google_analytics %}<script src="{% static 'analytics.js' %}" defer data-ga-id="{{ google_analytics.measurement_id }}" data-consent="{{ google_analytics.consented|yesno:'yes,no' }}" data-remove-search-text="{{ google_analytics.remove_search_text|yesno:'true,false' }}"></script>{% endif %}
+        {% if cookie_banner %}<script type="module" src="{% static 'cookies.js' %}"></script>{% endif %}
         {% block extra_body %}{% endblock %}
     </body>
 </html>

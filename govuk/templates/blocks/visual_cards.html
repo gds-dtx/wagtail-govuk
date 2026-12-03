@@ -1,0 +1,25 @@
+{% comment %}
+    Cards with an icon beside the text. A linked card is a link all over: the
+    title link's ::before covers the card.
+
+    The colours are a nonced style sheet, as the CSP blocks style attributes,
+    and come from VisualCardStructValue's checked values, never the stored ones.
+{% endcomment %}
+{% with style_sheet=value.style_sheet heading_tag=value.heading_tag %}
+{% if style_sheet %}<style{% if csp_nonce %} nonce="{{ csp_nonce }}"{% endif %}>{{ style_sheet }}</style>{% endif %}
+<div class="section-cards visual-cards">
+    {% for card in value.cards %}
+        {% with url=card.url icon=card.icon_markup icon_classes=card.icon_classes %}
+            <div class="section-card visual-card">
+                {% if icon or card.background %}
+                    <div class="visual-card__icon{% if icon_classes %} {{ icon_classes }}{% endif %}">{{ icon }}</div>
+                {% endif %}
+                <div class="visual-card__content">
+                    <{{ heading_tag }} class="govuk-heading-m govuk-!-margin-bottom-2">{% if url %}<a class="govuk-link visual-card__link" href="{{ url }}">{{ card.title }}</a>{% else %}{{ card.title }}{% endif %}</{{ heading_tag }}>
+                    {% if card.description %}<p class="govuk-body">{{ card.description|linebreaksbr }}</p>{% endif %}
+                </div>
+            </div>
+        {% endwith %}
+    {% endfor %}
+</div>
+{% endwith %}

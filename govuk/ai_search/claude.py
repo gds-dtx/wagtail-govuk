@@ -154,7 +154,7 @@ class FakeClaude:
             return Reply(self.responder(purpose, context), usage)
         keys = list(context or [])
         if purpose == "rerank":
-            return Reply({"in_scope": bool(keys), "relevant": [{"id": key, "why": "It matched."} for key in keys[:6]]}, usage)
+            return Reply({"in_scope": bool(keys), "relevant": keys[:12]}, usage)
         cited = " and ".join(f"[{key}]" for key in keys[:2])
         return Reply({"summary": f"Start with {cited}." if keys else "Nothing here answers that.", "cited": keys[:2]}, usage)
 

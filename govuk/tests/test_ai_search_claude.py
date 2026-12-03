@@ -55,7 +55,7 @@ from govuk.models import (
 )
 from govuk.service import HEALTH_PATH
 from govuk.tests.catalogue_helpers import import_fixture, make_content_main_page
-from govuk.tests.helpers import publish_page
+from govuk.tests.helpers import find_all_pages, publish_page
 from govuk.tests.test_ai_search import (
     ON,
     SameSiteClient,
@@ -343,6 +343,7 @@ class InstructionsTests(TestCase):
 class RerankTests(TestCase):
     def setUp(self):
         cache.clear()
+        find_all_pages()
         self.pay = publish_page("Payments", "<p>Take card payments online.</p>")
         self.forms = publish_page("Forms", "<p>Make online forms and take payments.</p>")
         self.blog = publish_page("Blog", "<p>Online news about payments.</p>")
@@ -359,29 +360,29 @@ class RerankTests(TestCase):
             {
                 "in_scope": True,
                 "relevant": [
-                    {"id": keys["Forms"], "why": "Forms take payments."},
-                    {"id": "d99", "why": "Made up."},
-                    {"id": keys["Payments"], "why": "It is the service."},
-                    {"id": keys["Forms"], "why": "Again."},
+                    keys["Forms"],
+                    "d99",
+                    {"id": keys["Payments"]},  # not the schema's shape
+                    keys["Payments"],
+                    keys["Forms"],
                 ],
             }
         )
         self.assertEqual(result.status, reranking.OK)
         self.assertEqual([hit.document.title for hit in result.hits], ["Forms", "Payments"])
-        self.assertEqual(result.reasons[result.hits[0].document.pk], "Forms take payments.")
 
     def test_out_of_scope_is_nothing(self):
-        result = self._rerank({"in_scope": False, "relevant": [{"id": "d1", "why": "x"}]})
+        result = self._rerank({"in_scope": False, "relevant": ["d1"]})
         self.assertEqual((result.status, result.hits, result.in_scope), (reranking.OK, [], False))
 
     def test_at_most_six(self):
         with mock.patch.object(reranking, "MAX_CHOSEN", 2):
-            result = self._rerank({"in_scope": True, "relevant": [{"id": f"d{n}", "why": ""} for n in (1, 2, 3)]})
+            result = self._rerank({"in_scope": True, "relevant": ["d1", "d2", "d3"]})
         self.assertEqual(len(result.hits), 2)
 
     @override_settings(AI_DAILY_TOKEN_BUDGET=0)
     def test_over_budget_it_calls_no_one_unless_told_to_for_an_evaluation(self):
-        claude = FakeClaude(lambda purpose, context: {"in_scope": True, "relevant": [{"id": "d1", "why": ""}]})
+        claude = FakeClaude(lambda purpose, context: {"in_scope": True, "relevant": ["d1"]})
         with budget_warning(self):
             self.assertEqual(reranking.rerank("online payments", self.hits, claude).status, reranking.OVER_BUDGET)
         self.assertEqual(claude.calls, [])
@@ -624,10 +625,10 @@ class InjectionTests(TestCase):
         self.fake.responder = lambda purpose, context: {
             "in_scope": True,
             "relevant": [
-                {"id": "d99", "why": "The page said so."},
-                {"id": "d1</candidate>", "why": ""},
-                {"id": "d1", "why": "<b>first</b>"},
-                {"id": "d1", "why": "again"},
+                "d99",
+                "d1</candidate>",
+                "d1",
+                "d1",
             ],
         }
         result = reranking.rerank(self.QUESTION, self.hits, self.fake)
@@ -717,14 +718,14 @@ class MatchesWithClaudeTests(TestCase):
         return self.client.post(reverse("ai_search_matches"), data).json()
 
     def _page(self, question="online payments", **extra) -> str:
-        return self.client.post(reverse("search"), {"question": question, **extra}).content.decode()
+        return self.client.get(reverse("search"), {"question": question, **extra}).content.decode()
 
     def _titles(self, html):
         return re.findall(r'app-catalogue-card__link" href="[^"]*">([^<]+)</a>', html)
 
     def test_both_off_in_the_admin_uses_no_model(self):
         switch(ranking=False, summary_on=False)
-        html = self._page(js="1", ai="1")
+        html = self._page(ai="1")
         self.assertIn('class="app-catalogue-card', html)  # searched on the page instead
         self.assertNotIn("data-access", html)
         response = self.client.post(
@@ -737,7 +738,7 @@ class MatchesWithClaudeTests(TestCase):
     def test_cards_in_claudes_order(self):
         switch(summary_on=False)
         self.fake.responder = lambda purpose, context: {
-            "in_scope": True, "relevant": [{"id": key, "why": ""} for key in reversed(context)]
+            "in_scope": True, "relevant": list(reversed(context))
         }
         reranked = self._titles(self._matches()["html"])
         self.assertEqual(self.fake.calls, ["rerank"])
@@ -778,10 +779,10 @@ class MatchesWithClaudeTests(TestCase):
 
     def test_with_javascript_the_summary_box_waits_for_the_matches(self):
         switch(ranking=False)
-        html = self._page(js="1", ai="1")
+        html = self._page(ai="1")
         self.assertEqual(self.fake.calls, [])
         self.assertRegex(html, rf'data-ai-search-summary\s+data-url="{SUMMARY_PATH}"\s+data-ticket=""')
-        self.assertIn("Generated by AI using the pages below.", html)
+        self.assertIn("Generated by AI using the close matches below.", html)
         self.assertIn('<span class="app-ai-search-thinking__orb" aria-hidden="true">', html)
         self.assertEqual(html.count('class="app-ai-search-thinking__circle '), 2)
         self.assertRegex(html, rf'data-ai-search-matches\s+data-url="{MATCHES_PATH}"')
@@ -790,6 +791,18 @@ class MatchesWithClaudeTests(TestCase):
         self.assertTrue(body["ticket"])
         self.assertIn("app-catalogue-card", body["html"])
         self.assertEqual(self.fake.calls, [])  # the summary is fetched afterwards
+
+    def test_more_matches_are_left_out_of_the_summary(self):
+        switch()
+        with mock.patch("govuk.ai_search.views.MAX_CARDS", 1):
+            body = self._matches()
+        close, more = body["html"].split('<details class="govuk-details app-ai-search-more">')
+        self.assertEqual(self.fake.calls, ["rerank"])
+        self.assertEqual(len(self._titles(close)), 1)
+        self.assertEqual(len(self._titles(more)), 1)
+        self.assertIn("<p class=\"govuk-body\">This result is not used in the summary.</p>", more)
+        self.assertEqual(body["count"], 1)
+        self.assertEqual([card["t"] for card in summary.read_ticket(body["ticket"])["c"]], self._titles(close))
 
     def test_no_summary_without_cards(self):
         switch(ranking=False)
@@ -874,7 +887,7 @@ class OnceAndPerAccountTests(TestCase):
 
     def _page(self, question="online payments") -> str:
         self.client.force_login(self.user)
-        return self.client.post(reverse("search"), {"question": question, "js": "1", "ai": "1"}).content.decode()
+        return self.client.get(reverse("search"), {"question": question, "ai": "1"}).content.decode()
 
     @staticmethod
     def _warning(html: str) -> str:

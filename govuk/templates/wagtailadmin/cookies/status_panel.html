@@ -1,0 +1,13 @@
+{% load i18n %}
+{% if cookies_on %}
+    <p class="w-mb-4"><strong>{% trans "Cookies are on." %}</strong> {% trans "Readers see the cookie banner and can change their choice at /cookies/, because these are on:" %}</p>
+{% else %}
+    <p class="w-mb-4"><strong>{% trans "Cookies are off." %}</strong> {% trans "Nothing on this site sets cookies that need consent, so there is no banner." %} {% if show_cookies_page %}{% trans "/cookies/ still lists the essential cookies." %}{% else %}{% trans "/cookies/ shows the site’s own page called “cookies”, if there is one." %}{% endif %}</p>
+{% endif %}
+{% if modules %}
+    <ul class="w-mb-4">
+        {% for module, on in modules %}
+            <li>{{ module.name }} ({{ module.settings_label }}): {% if on %}{% trans "on" %}{% else %}{% trans "off" %}{% endif %}</li>
+        {% endfor %}
+    </ul>
+{% endif %}

@@ -3,13 +3,13 @@
 Topics are not one of these: they are the site's own ``GovukTag``s.
 """
 
+from django.core.validators import RegexValidator
 from django.db import models
+from django.forms import TextInput
 from wagtail.admin.panels import FieldPanel
 
-# Not a type's layout: a generic page takes a type of any layout, so the
-# catalogue format records it on the entry (``layout: generic``).
-GENERIC_LAYOUT = "generic"
-
+# Six digits only: the admin's colour picker shows no other form.
+COLOUR_VALIDATOR = RegexValidator(r"^#[0-9a-fA-F]{6}$", "Enter a colour as # and six hex digits, such as #1d70b8.")
 
 class CatalogueLayout(models.TextChoices):
     """Which entry page type holds a type of entry."""
@@ -19,7 +19,9 @@ class CatalogueLayout(models.TextChoices):
     GUIDE = "guide", "Guide (a handbook of pages)"
     STEPS = "steps", "Steps (a numbered method)"
     TOOL = "tool", "Tool (links to use it)"
-    MEDIA = "media", "Media (not listed)"
+    # Any entry can also take it, whatever its type (``layout: generic`` on the entry).
+    GENERIC = "generic", "Generic (one free-form page)"
+    MEDIA = "media", "Media (links to where it is published)"
 
 
 class CatalogueVocabulary(models.Model):
@@ -58,12 +60,19 @@ class CatalogueType(CatalogueVocabulary):
         help_text="Heading on group pages, such as 'Standards'.",
     )
     layout = models.CharField(max_length=20, choices=CatalogueLayout.choices)
+    colour = models.CharField(
+        max_length=7,
+        default="#1d70b8",
+        validators=[COLOUR_VALIDATOR],
+        help_text="Of the bar along the top of its cards. Its tag is a darker and a lighter shade of it.",
+    )
 
     panels = [
         FieldPanel("label"),
         FieldPanel("plural"),
         FieldPanel("key"),
         FieldPanel("layout"),
+        FieldPanel("colour", widget=TextInput(attrs={"type": "color"})),
         FieldPanel("description"),
         FieldPanel("sort_order"),
     ]

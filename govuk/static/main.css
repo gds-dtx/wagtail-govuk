@@ -36,6 +36,94 @@
 .masthead-breadcrumbs .hero {
     padding: 0;
 }
+/* "Hero styling": spaced as the body banners it replaced. Two classes, to win
+   over the .masthead rules at tablet width below. */
+.masthead.masthead--styled {
+    margin-top: 0;
+    margin-bottom: 15px;
+    padding-top: 2em;
+    padding-bottom: 2em;
+}
+
+/* The band's padding ends it: no margin under whatever comes last. */
+.masthead--styled .masthead__row > div > :last-child,
+.masthead--styled .masthead__row > div > :last-child > :last-child {
+    margin-bottom: 0;
+}
+
+/* Text on the left, the icon on the right and centred, from tablet width. */
+@media (min-width: 40.0625em) {
+    .masthead--styled .masthead__row {
+        display: flex;
+        align-items: center;
+    }
+
+    .masthead__icon {
+        display: flex;
+        justify-content: flex-end;
+    }
+}
+
+@media (max-width: 40.0525em) {
+    .masthead__icon {
+        display: none;
+    }
+}
+
+/* "On this page" under a styled hero: the links in a row. */
+.app-on-this-page {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 5px 20px;
+    padding: 0 0 15px;
+    border-bottom: 1px solid #b1b4b6;
+}
+
+/* govuk-body-s's margin opened a gap once the links wrapped. */
+.app-on-this-page__label {
+    margin: 0;
+}
+
+.app-on-this-page__list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 25px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.app-on-this-page__list li {
+    margin: 0;
+}
+
+/* Too narrow for one row: the label above, a link a line with a dash, as
+   GOV.UK's contents list. */
+@media (max-width: 59.99em) {
+    .app-on-this-page,
+    .app-on-this-page__list {
+        display: block;
+    }
+
+    .app-on-this-page__label {
+        display: block;
+        margin-bottom: 10px;
+    }
+
+    .app-on-this-page__list li {
+        position: relative;
+        padding-left: 25px;
+    }
+
+    .app-on-this-page__list li::before {
+        content: "—";
+        content: "—" / "";
+        position: absolute;
+        left: 0;
+    }
+}
+
 .masthead-breadcrumbs .govuk-breadcrumbs {
     margin-top: 0;
     margin-bottom: 0;
@@ -327,6 +415,100 @@ main > :nth-last-child(1 of .section-cards-container) {
 .section-card :is(a:not(.section-card__link--stretched), button, input, select, textarea, summary, [role="button"]) {
   position: relative;
   z-index: 2;
+}
+
+/* Visual cards: an icon beside each card's text, two to a row from tablet
+   width. Two classes each, to win over Extra CSS written for .section-card. */
+.section-cards.visual-cards {
+  grid-template-columns: 1fr;
+  row-gap: 0.75rem;
+  /* The line the Raw HTML these replace ended with (a <br>). Padding, as the
+     line kept the next margin from collapsing into it. */
+  padding-bottom: 25px;
+  padding-bottom: 1lh;
+}
+
+.section-card.visual-card {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 1rem;
+  border: 0;
+}
+
+.visual-card__icon {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 102px;
+  height: 102px;
+}
+
+.visual-card__content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.visual-card .govuk-body {
+  margin-bottom: 0;
+}
+
+/* Static, so the ::before covers the card rather than the link. */
+.section-card.visual-card a.visual-card__link {
+  position: static;
+}
+
+.visual-card__link::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.visual-card__link::after {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 10px;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  transform: rotate(45deg);
+  vertical-align: middle;
+}
+
+@media (min-width: 40.0625em) {
+  .section-cards.visual-cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 40.0525em) {
+  .section-cards.visual-cards {
+    gap: 0.75rem;
+  }
+
+  .section-card.visual-card {
+    gap: 12px;
+    padding: 0.75rem;
+  }
+
+  .visual-card__icon {
+    width: 64px;
+    height: 64px;
+  }
+
+  /* The drawing's width and height attributes are 60. */
+  .visual-card__icon svg {
+    width: 36px;
+    height: 36px;
+  }
+
+  /* Over the !important on govuk-!-margin-bottom-2. */
+  .visual-card .govuk-heading-m {
+    margin-bottom: 5px !important;
+  }
 }
 
 .govuk-header__logo--ukgov {

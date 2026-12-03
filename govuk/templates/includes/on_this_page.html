@@ -1,0 +1,14 @@
+{% comment %}
+    Links to the body's level 2 headings, which content_body_layout gives ids.
+    The label is hidden from screen readers, which read the nav's own name.
+{% endcomment %}
+<div class="govuk-width-container">
+    <nav class="app-on-this-page govuk-body govuk-!-margin-bottom-6" aria-label="On this page">
+        <span class="govuk-body-s app-on-this-page__label" aria-hidden="true">On this page:</span>
+        <ul class="app-on-this-page__list">
+            {% for heading in headings %}
+                <li><a class="govuk-body-s govuk-link govuk-link--no-visited-state" href="#{{ heading.id }}">{{ heading.text }}</a></li>
+            {% endfor %}
+        </ul>
+    </nav>
+</div>

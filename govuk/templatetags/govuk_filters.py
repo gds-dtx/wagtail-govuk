@@ -1,7 +1,9 @@
+import re
 from urllib.parse import urlencode
 
 from django import template
 from django.urls import reverse
+from django.utils.html import escape, format_html
 from django.utils.safestring import mark_safe
 from wagtail.rich_text import expand_db_html
 
@@ -57,6 +59,23 @@ TABLE_CELL_ALIGNMENT_CLASSES = {
 
 
 @register.simple_tag(takes_context=True)
+def catalogue_colours(context):
+    """Each catalogue type's card and tag colours, nonced as the CSP blocks style attributes.
+
+    In the page, not beside the cards, so it also styles cards ai-search.js adds later.
+    """
+    from govuk.catalogue.colours import catalogue_style_sheet
+
+    # Not "if nonce": Django's lazy nonce is falsy until something has used it, and this comes first.
+    nonce = context.get("csp_nonce")
+    return format_html(
+        "<style{}>{}</style>",
+        format_html(' nonce="{}"', nonce) if nonce is not None else "",
+        catalogue_style_sheet(),  # only normalised #rrggbb values
+    )
+
+
+@register.simple_tag(takes_context=True)
 def cell_alignment_class(context, row_index, col_index, table_header=None):
     """The class a table cell's horizontal alignment adds, with a leading space.
 
@@ -90,7 +109,39 @@ def content_body_layout(context, page):
         getattr(page, "body", None),
         allow_full_width=not has_sidebar,
         visible_cards=card_filter.visible_cards if card_filter else None,
+        heading_ids=bool(getattr(page, "shows_on_this_page", False)),
     )
+
+
+_ONE_PARAGRAPH_RE = re.compile(r"\s*<p\b[^>]*>(.*?)</p>\s*", re.DOTALL | re.IGNORECASE)
+
+
+@register.filter
+def without_paragraph(html):
+    """``html``'s contents if it is one paragraph, else ``html`` as it is."""
+    match = _ONE_PARAGRAPH_RE.fullmatch(str(html or ""))
+    if not match or re.search(r"<p\b", match.group(1), re.IGNORECASE):
+        return html
+    return mark_safe(match.group(1))
+
+
+_H2_OPEN_RE = re.compile(r'<h2\b((?:[^>"]|"[^"]*")*)>', re.IGNORECASE)
+
+
+@register.filter
+def with_heading_ids(html, ids):
+    """``html`` with ``ids`` on its h2s, in order. "" leaves one as it is."""
+    if not ids:
+        return html
+    remaining = iter(ids)
+
+    def add_id(match):
+        anchor = next(remaining, "")
+        if not anchor or re.search(r"\sid\s*=", match.group(1)):
+            return match.group(0)
+        return f'<h2 id="{escape(anchor)}"{match.group(1)}>'
+
+    return mark_safe(_H2_OPEN_RE.sub(add_id, str(html)))
 
 
 @register.simple_tag

@@ -81,6 +81,7 @@ from .content_index import (
     IndexedChunk,
     IndexedDocument,
 )
+from .cookies import AnalyticsSettings, CookieSettings
 from .feedback import Feedback, PageUsefulnessVote
 from .framework import (
     CapabilityFrameworkWordingSettings,
@@ -108,6 +109,13 @@ from .framework import (
     role_route_url,
     site_wide_changelog,
     without_framework_pages,
+)
+from .mcp_auth import (
+    MCPAccessToken,
+    MCPAuthorisationCode,
+    MCPAuthorisationRequest,
+    MCPClient,
+    MCPConsent,
 )
 from .pages import BaseContentPage, ContentPage, TagListingsPage
 from .panels import (
@@ -182,12 +190,19 @@ __all__ = [
     "AISearchClaim",
     "AISearchPreference",
     "AISearchUsage",
+    "MCPAccessToken",
+    "MCPAuthorisationCode",
+    "MCPAuthorisationRequest",
+    "MCPClient",
+    "MCPConsent",
     "CustomiseSettings",
     "ContentEmbedding",
     "HarvestedSource",
     "IndexedChunk",
     "IndexedDocument",
     "SearchSettings",
+    "AnalyticsSettings",
+    "CookieSettings",
     "DEFAULT_JWT_LIFETIME",
     "EdDSAKeyPair",
     "EdDSAKeySettings",

@@ -55,6 +55,19 @@ from govuk.tests.catalogue_helpers import (
 )
 
 
+def _groups(main_page=None) -> dict[str, list[str]]:
+    """Each entry's groups, by its id."""
+    from govuk.models import entry_page_models
+
+    pages = Page.objects.type(*entry_page_models())
+    if main_page is not None:
+        pages = pages.descendant_of(main_page)
+    return {
+        page.slug: [group.slug for group in page.groups.order_by("path")]
+        for page in pages.specific().order_by("path")
+    }
+
+
 def _tree(main_page) -> list[tuple]:
     """Every page beneath ``main_page``: its path from there, type and title."""
     return [
@@ -82,6 +95,8 @@ class ImportTests(CatalogueImportTestCase):
             ],
         )
         self.assertEqual(CatalogueType.objects.get(key="standard").heading, "Standards")
+        self.assertEqual(CatalogueType.objects.get(key="policy").colour, "#8f338e")
+        self.assertEqual(CatalogueType.objects.get(key="standard").colour, "#1d70b8")
         self.assertEqual(CatalogueScope.objects.count(), 2)
         self.assertEqual(CatalogueProfession.objects.count(), 2)
         self.assertTrue(GovukTag.objects.filter(slug="security", name="Security").exists())
@@ -93,29 +108,61 @@ class ImportTests(CatalogueImportTestCase):
         self.assertEqual(
             [(path, kind) for path, kind, _ in _tree(self.page)],
             [
-                ("standards-and-policies/", "ContentGroupPage"),
-                ("standards-and-policies/external-policy/", "ContentEntryExternalPage"),
-                ("standards-and-policies/external-standard/", "ContentEntryExternalPage"),
-                ("standards-and-policies/hosted-policy/", "ContentEntryPolicyPage"),
-                ("standards-and-policies/hosted-standard/", "ContentEntryRequirementsPage"),
-                ("standards-and-policies/hosted-standard/first-point/", "ContentRequirementPage"),
-                ("standards-and-policies/hosted-standard/second-point/", "ContentRequirementPage"),
-                ("guidance/", "ContentGroupPage"),
-                ("guidance/hosted-method/", "ContentEntryStepsPage"),
-                ("guidance/hosted-method/prepare/", "ContentStepPage"),
-                ("guidance/hosted-method/run/", "ContentStepPage"),
-                ("guidance/hosted-method/glossary/", "ContentGuidePage"),
-                ("guidance/repo-guide/", "ContentEntryGuidePage"),
-                ("guidance/repo-guide/alerting/", "ContentGuidePage"),
-                ("guidance/repo-guide/alerting/escalation/", "ContentGuidePage"),
-                ("resources-and-tools/", "ContentGroupPage"),
-                ("resources-and-tools/linked-tool/", "ContentEntryToolPage"),
+                ("rules/", "ContentGroupPage"),
+                ("tools/", "ContentGroupPage"),
+                ("methods/", "ContentGroupPage"),
+                ("a-blog/", "ContentEntryExternalPage"),
+                ("external-policy/", "ContentEntryExternalPage"),
+                ("external-standard/", "ContentEntryExternalPage"),
+                ("hosted-method/", "ContentEntryStepsPage"),
+                ("hosted-method/prepare/", "ContentStepPage"),
+                ("hosted-method/run/", "ContentStepPage"),
+                ("hosted-method/glossary/", "ContentGuidePage"),
+                ("hosted-policy/", "ContentEntryPolicyPage"),
+                ("hosted-standard/", "ContentEntryRequirementsPage"),
+                ("hosted-standard/first-point/", "ContentRequirementPage"),
+                ("hosted-standard/second-point/", "ContentRequirementPage"),
+                ("linked-tool/", "ContentEntryToolPage"),
+                ("repo-guide/", "ContentEntryGuidePage"),
+                ("repo-guide/alerting/", "ContentGuidePage"),
+                ("repo-guide/alerting/escalation/", "ContentGuidePage"),
             ],
         )
-        self.assertEqual(result.created, 17)
-        # The blog (no group), the draft and the broken entry are left out.
+        self.assertEqual(result.created, 18)
+        # The draft and the broken entry are left out.
         self.assertTrue(any("broken-entry" in w for w in result.warnings))
-        self.assertFalse(Page.objects.filter(slug__in=["a-blog", "a-draft"]).exists())
+        self.assertFalse(Page.objects.filter(slug="a-draft").exists())
+
+    def test_each_entry_is_in_the_groups_it_names(self):
+        import_fixture(self.page)
+        self.assertEqual(
+            _groups(),
+            {
+                "a-blog": [],
+                "external-policy": ["rules"],
+                "external-standard": ["rules"],
+                "hosted-method": ["methods"],
+                "hosted-policy": ["rules"],
+                "hosted-standard": ["rules", "methods"],
+                "linked-tool": ["tools"],
+                "repo-guide": ["methods"],
+            },
+        )
+
+    def test_update_moves_an_entry_between_groups(self):
+        import_fixture(self.page)
+        files = catalogue_files()
+        files["entries/hosted-standard.yml"] = files["entries/hosted-standard.yml"].replace(
+            b"groups: [rules, methods]", b"groups: [tools]"
+        )
+        import_fixture(self.page, files, update_existing=True)
+        self.assertEqual(_groups()["hosted-standard"], ["tools"])
+
+    def test_an_entry_for_no_profession_is_imported(self):
+        import_fixture(self.page)
+        blog = ContentEntryExternalPage.objects.get(slug="a-blog")
+        self.assertEqual(blog.entry_type.key, "blog")
+        self.assertFalse(blog.professions.exists())
 
     def test_an_entrys_metadata_comes_from_its_record(self):
         import_fixture(self.page)
@@ -201,11 +248,7 @@ class ImportTests(CatalogueImportTestCase):
         self.assertFalse(ContentRequirementPage.objects.live().exists())
 
     def test_a_page_of_another_type_is_reported_and_left_alone(self):
-        group = self.page.add_child(
-            instance=ContentGroupPage(title="Standards and policies", slug="standards-and-policies")
-        )
-        # A content page cannot go in a group, so build it as one would be
-        # by an older import: a guide where the standard should be.
+        # A guide where the standard should be.
         import_fixture(self.page)
         standard = ContentEntryRequirementsPage.objects.get(slug="hosted-standard")
         standard.delete()
@@ -215,7 +258,7 @@ class ImportTests(CatalogueImportTestCase):
             scope=CatalogueScope.objects.first(), short_description="x", long_description="x",
             owner_organisation="x",
         )
-        group.add_child(instance=guide)
+        self.page.add_child(instance=guide)
         result = import_fixture(self.page, update_existing=True)
         self.assertTrue(any("hosted-standard" in w and "left as it is" in w for w in result.warnings))
         self.assertEqual(ContentEntryGuidePage.objects.get(pk=guide.pk).title, "Squatter")
@@ -229,7 +272,7 @@ class ImportTests(CatalogueImportTestCase):
         self.assertTrue(any("repo-guide" in w and "unavailable" in w for w in result.warnings))
         self.assertFalse(ContentEntryGuidePage.objects.exists())
         self.assertTrue(ContentEntryStepsPage.objects.exists())
-        self.assertEqual(result.created, 14)
+        self.assertEqual(result.created, 15)
 
     def test_hosted_images_are_served_from_the_catalogue_repo(self):
         files = catalogue_files()
@@ -285,15 +328,19 @@ class ExportTests(CatalogueImportTestCase):
     def test_it_writes_the_catalogue_format(self):
         self.assertEqual(self._yaml("catalogue.yml")["schema"], "guidance-catalogue/v0")
         vocab = self._yaml("vocabularies.yml")
-        self.assertEqual(list(vocab["groups"]), ["standards-and-policies", "guidance", "resources-and-tools"])
-        self.assertEqual(vocab["types"]["standard"]["group"], "standards-and-policies")
-        # A type with no entries has no group: it is not listed on import.
-        self.assertNotIn("group", vocab["types"]["blog"])
-        self.assertEqual(self.result.entries, 7)
+        self.assertEqual(list(vocab["groups"]), ["rules", "tools", "methods"])
+        # Entries name their groups; types do not.
+        self.assertFalse(any("group" in value for value in vocab["types"].values()))
+        self.assertEqual(vocab["types"]["policy"]["colour"], "#8f338e")
+        self.assertEqual(self.result.entries, 8)
 
     def test_an_entry_file_holds_its_record(self):
         entry = self._yaml("entries/hosted-standard.yml")
         self.assertEqual(entry["id"], "hosted-standard")
+        self.assertEqual(entry["groups"], ["rules", "methods"])
+        blog = self._yaml("entries/a-blog.yml")
+        self.assertNotIn("groups", blog)
+        self.assertNotIn("professions", blog)
         self.assertTrue(entry["primary"])
         self.assertEqual(entry["tags"], ["cloud", "security"])
         self.assertEqual(entry["related"], ["external-policy"])
@@ -328,7 +375,7 @@ class ExportTests(CatalogueImportTestCase):
         files = {name: text.encode() for name, text in self.files.items()}
         catalogue = read_catalogue(files)
         self.assertEqual(catalogue.warnings, [])
-        self.assertEqual(len(catalogue.entries), 7)
+        self.assertEqual(len(catalogue.entries), 8)
 
     def test_importing_the_export_makes_the_same_tree(self):
         other = make_content_main_page(self.root, title="Other", slug="other")
@@ -336,6 +383,7 @@ class ExportTests(CatalogueImportTestCase):
         result = import_catalogue(other, files)
         self.assertEqual(result.warnings, [])
         self.assertEqual(_tree(other), _tree(self.page))
+        self.assertEqual(_groups(other), _groups(self.page))
 
     def test_an_unpublished_entry_is_exported_as_a_draft(self):
         ContentEntryExternalPage.objects.get(slug="external-standard").unpublish()
@@ -371,13 +419,13 @@ class CommandTests(CatalogueImportTestCase):
     def test_import_from_a_folder_then_export(self):
         out = StringIO()
         call_command("import_content_catalogue", str(self.page.pk), self.folder.name, stdout=out)
-        self.assertIn("14 pages created", out.getvalue())
+        self.assertIn("15 pages created", out.getvalue())
         self.assertTrue(ContentEntryRequirementsPage.objects.filter(slug="hosted-standard").exists())
 
         with tempfile.TemporaryDirectory() as export_dir:
             out = StringIO()
             call_command("export_content_catalogue", str(self.page.pk), export_dir, stdout=out)
-            self.assertIn("Exported 6 entries", out.getvalue())
+            self.assertIn("Exported 7 entries", out.getvalue())
             files = files_from_directory(export_dir)
             self.assertIn("content/hosted-standard/guidance.yml", files)
             with self.assertRaises(CommandError):
@@ -404,7 +452,7 @@ class CommandTests(CatalogueImportTestCase):
         call_command("import_content_catalogue", str(self.page.pk), self.folder.name, stdout=StringIO())
         self.assertEqual(
             list(ContentGroupPage.objects.child_of(self.page).values_list("slug", flat=True)),
-            ["standards-and-policies", "guidance", "resources-and-tools"],
+            ["rules", "tools", "methods"],
         )
 
 
@@ -414,6 +462,7 @@ def _generic_files():
     files["entries/a-model.yml"] = _entry(
         "a-model",
         type="product",
+        groups="[tools]",
         layout="generic",
         source="\n  type: hosted\n  name: tech.gov.uk\n  path: content/a-model",
     )
@@ -454,7 +503,8 @@ class GenericImportExportTests(CatalogueImportTestCase):
     def test_an_entrys_own_layout_makes_it_a_generic_page(self):
         page = ContentEntryGenericPage.objects.get(slug="a-model")
         self.assertEqual(page.entry_type.key, "product")
-        self.assertEqual(page.get_parent().slug, "resources-and-tools")
+        self.assertEqual(page.get_parent().pk, self.page.pk)
+        self.assertEqual([group.slug for group in page.groups.all()], ["tools"])
         self.assertEqual([b.block_type for b in page.body], ["text", "warning_text"])
         self.assertFalse(page.get_children().exists())
         self.assertIn("a-model: a generic entry is one page; left out stray.md", self.result.warnings)
@@ -467,17 +517,61 @@ class GenericImportExportTests(CatalogueImportTestCase):
         other = make_content_main_page(self.root, title="Other", slug="other")
         result = import_catalogue(other, {name: text.encode() for name, text in exported.files.items()})
         self.assertEqual(result.warnings, [])
-        again = ContentEntryGenericPage.objects.child_of(
-            ContentGroupPage.objects.child_of(other).get(slug="resources-and-tools")
-        ).get()
+        again = ContentEntryGenericPage.objects.child_of(other).get()
         self.assertEqual(again.body.raw_data[0]["value"], "<p>Everything in one place.</p>")
+        self.assertEqual([group.slug for group in again.groups.all()], ["tools"])
+
+    def test_a_type_whose_layout_is_generic_makes_generic_pages(self):
+        files = _generic_files()
+        files["vocabularies.yml"] = files["vocabularies.yml"].replace(
+            b"blog: {label: Blog, layout: media}",
+            b"blog: {label: Blog, layout: media}\n  model: {label: Model, layout: generic}",
+        )
+        files["entries/a-model.yml"] = files["entries/a-model.yml"].replace(
+            b"type: product", b"type: model"
+        ).replace(b"layout: generic\n", b"")
+        other = make_content_main_page(self.root, title="Other", slug="other")
+        import_fixture(other, files)
+        page = ContentEntryGenericPage.objects.child_of(other).get()
+        self.assertEqual(page.entry_type.layout, "generic")
+        # Its type says so already.
+        self.assertNotIn("layout:", export_catalogue(other).files["entries/a-model.yml"])
 
 
-class GenericLayoutReadingTests(TestCase):
-    def _warnings(self, **fields):
+class EntryReadingTests(TestCase):
+    def _read(self, entry_id="odd", **fields):
         files = catalogue_files()
-        files["entries/odd.yml"] = _entry("odd", **fields)
-        return read_catalogue(files).warnings
+        files[f"entries/{entry_id}.yml"] = _entry(entry_id, **fields)
+        return read_catalogue(files)
+
+    def _warnings(self, **fields):
+        return self._read(**fields).warnings
+
+    def _record(self, catalogue, entry_id="odd"):
+        return next((entry for entry in catalogue.entries if entry.id == entry_id), None)
+
+    def test_an_unknown_group_is_reported_and_the_entry_kept(self):
+        external = "\n  type: external\n  name: GOV.UK\n  path: https://www.gov.uk/odd"
+        catalogue = self._read(type="policy", groups="[rules, nowhere]", source=external)
+        self.assertEqual(self._record(catalogue).groups, ["rules"])
+        self.assertIn(
+            "entries/odd.yml: group 'nowhere' is not in the vocabularies; not listed in it",
+            catalogue.warnings,
+        )
+
+    def test_a_types_group_from_the_old_format_is_ignored(self):
+        files = catalogue_files()
+        files["vocabularies.yml"] = files["vocabularies.yml"].replace(
+            b"layout: requirements}", b"layout: requirements, group: gone}"
+        )
+        catalogue = read_catalogue(files)
+        self.assertEqual(self._record(catalogue, "external-standard").groups, ["rules"])
+
+    def test_the_all_pages_address_is_not_an_entrys(self):
+        external = "\n  type: external\n  name: GOV.UK\n  path: https://www.gov.uk/all"
+        catalogue = self._read("all", type="policy", source=external)
+        self.assertIsNone(self._record(catalogue, "all"))
+        self.assertTrue(any("entries/all.yml" in w and "every entry" in w for w in catalogue.warnings))
 
     def test_only_generic_and_only_with_a_page(self):
         external = "\n  type: external\n  name: GOV.UK\n  path: https://www.gov.uk/odd"

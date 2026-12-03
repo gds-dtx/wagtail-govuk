@@ -1,7 +1,7 @@
 """Read a content catalogue repo: its vocabularies and every entry.
 
 Checks only what the site depends on (the repo has its own validator): a bad
-entry is skipped with a warning; drafts and group-less types are left out silently.
+entry is skipped with a warning; drafts are left out silently.
 """
 
 import posixpath
@@ -15,14 +15,16 @@ from .bundle import GuidanceSyncError
 CATALOGUE_FILE = "catalogue.yml"
 CATALOGUE_SCHEMA_PREFIX = "guidance-catalogue/"
 MANIFEST_FILE = "guidance.yml"
-LAYOUTS = ("requirements", "policy", "guide", "steps", "tool", "media")
+LAYOUTS = ("requirements", "policy", "guide", "steps", "tool", "generic", "media")
 # Layouts an entry may set in place of its type's (only an entry with pages).
 ENTRY_LAYOUTS = ("generic",)
 CONTENT_LAYOUTS = ("requirements", "policy", "guide", "steps", "generic")
 REQUIRED_FIELDS = (
     "id", "title", "short_description", "long_description",
-    "type", "scope", "tags", "professions", "owner", "source",
+    "type", "scope", "tags", "owner", "source",
 )
+# The main page's route to every entry, which would shadow an entry page there.
+RESERVED_IDS = ("all",)
 _ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _REPOSITORY = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
 
@@ -36,7 +38,7 @@ class EntryRecord:
     short_description: str
     long_description: str
     type: str
-    group: str
+    groups: list[str]
     layout: str
     primary: bool
     status: str
@@ -115,8 +117,6 @@ def read_catalogue(files: dict[str, bytes | None]) -> Catalogue:
     for key, value in vocabularies["types"].items():
         if value.get("layout") not in LAYOUTS:
             raise GuidanceSyncError(f"vocabularies: types.{key} has no known layout.")
-        if value.get("group") and value["group"] not in vocabularies["groups"]:
-            raise GuidanceSyncError(f"vocabularies: types.{key} names an unknown group.")
 
     result = Catalogue(
         site={
@@ -134,7 +134,9 @@ def read_catalogue(files: dict[str, bytes | None]) -> Catalogue:
     )
     for path in paths:
         try:
-            record = _entry(files, path, vocabularies, position=len(result.entries))
+            record = _entry(
+                files, path, vocabularies, position=len(result.entries), warnings=result.warnings
+            )
         except _Skip as skip:
             if skip.reason:
                 result.warnings.append(f"{path}: {skip.reason}; left out")
@@ -163,7 +165,7 @@ def _strings(value) -> list[str]:
     return [str(item) for item in value if isinstance(item, str | int)]
 
 
-def _entry(files, path: str, vocabularies: dict, *, position: int) -> EntryRecord:
+def _entry(files, path: str, vocabularies: dict, *, position: int, warnings: list[str]) -> EntryRecord:
     try:
         raw = yaml.safe_load(_text(files, path) or "")
     except yaml.YAMLError as exc:
@@ -178,20 +180,29 @@ def _entry(files, path: str, vocabularies: dict, *, position: int) -> EntryRecor
     stem = posixpath.splitext(posixpath.basename(path))[0]
     if entry_id != stem or not _ID.match(entry_id):
         raise _Skip(f"id '{entry_id}' must be lower case and hyphens, and match the file name")
+    if entry_id in RESERVED_IDS:
+        raise _Skip(f"id '{entry_id}' is the address of the page listing every entry")
 
     status = str(raw.get("status") or "current")
     entry_type = vocabularies["types"].get(str(raw["type"]))
     if entry_type is None:
         raise _Skip(f"type '{raw['type']}' is not in the vocabularies")
-    if status == "draft" or not entry_type.get("group"):
+    if status == "draft":
         raise _Skip()
     if str(raw["scope"]) not in vocabularies["scope"]:
         raise _Skip(f"scope '{raw['scope']}' is not in the vocabularies")
 
     tags = [tag for tag in _strings(raw["tags"]) if tag in vocabularies["tags"]]
-    professions = [p for p in _strings(raw["professions"]) if p in vocabularies["professions"]]
-    if not tags or not professions:
-        raise _Skip("needs at least one known tag and profession")
+    if not tags:
+        raise _Skip("needs at least one known tag")
+    professions = [p for p in _strings(raw.get("professions")) if p in vocabularies["professions"]]
+    groups = []
+    for group in _strings(raw.get("groups")):
+        if group in vocabularies["groups"]:
+            groups.append(group)
+        else:
+            # Not a reason to skip it: it is still in all content and search.
+            warnings.append(f"{path}: group '{group}' is not in the vocabularies; not listed in it")
 
     owner = raw["owner"]
     if not isinstance(owner, dict) or not owner.get("organisation"):
@@ -238,7 +249,7 @@ def _entry(files, path: str, vocabularies: dict, *, position: int) -> EntryRecor
         short_description=str(raw["short_description"]).strip(),
         long_description=str(raw["long_description"]).strip(),
         type=str(raw["type"]),
-        group=entry_type["group"],
+        groups=list(dict.fromkeys(groups)),
         layout=layout,
         primary=raw.get("primary") is True,
         status=status,

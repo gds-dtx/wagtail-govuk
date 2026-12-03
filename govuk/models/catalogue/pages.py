@@ -1,17 +1,20 @@
 """The content catalogue's page types (``FEATURE_FLAGS["CATALOGUE"]``).
 
-Tree: ``ContentMainPage`` > ``ContentGroupPage`` > an entry page per layout >
-the pages within an entry.
+Tree: ``ContentMainPage`` > an entry page per layout > the pages within an
+entry. ``ContentGroupPage``s sit beside the entries and list those that name
+them in ``groups``: an entry may be in several groups, or none.
 """
 
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.forms import CheckboxSelectMultiple, Select
+from django.db.models import Q
+from django.forms import CheckboxSelectMultiple, RadioSelect, Select
 from django.http import Http404, HttpResponseRedirect
 from django.urls import reverse
 from modelcluster.contrib.taggit import ClusterTaggableManager
 from modelcluster.fields import ParentalManyToManyField
 from wagtail import blocks
+from wagtail.admin.forms import WagtailAdminPageForm
 from wagtail.admin.panels import FieldPanel, MultiFieldPanel, Panel
 from wagtail.contrib.routable_page.models import RoutablePageMixin, path
 from wagtail.fields import StreamField
@@ -31,7 +34,7 @@ from ..pages import (
 )
 from ..panels import base_content_panels, content_settings_panels, page_settings_panels
 from .blocks import CatalogueBodyBlock, PolicySectionBlock, ToolLinkBlock
-from .vocabulary import GENERIC_LAYOUT, CatalogueLayout
+from .vocabulary import CatalogueLayout
 
 ENTRY_PAGE_TYPES = [
     "govuk.ContentEntryRequirementsPage",
@@ -163,12 +166,30 @@ class ContentMainPage(
         "govuk.TagListingsPage",
         "govuk.FrameworkMainPage",
     ]
-    subpage_types = ["govuk.ContentGroupPage", "govuk.ContentPage", "govuk.TagListingsPage"]
+    subpage_types = [
+        "govuk.ContentGroupPage",
+        *ENTRY_PAGE_TYPES,
+        "govuk.ContentPage",
+        "govuk.TagListingsPage",
+    ]
 
-    template = "govuk/content_page.html"
+    class AllContentLocation(models.TextChoices):
+        ALL_PAGE = "all_page", "On a page of its own: .../this-page/all/"
+        THIS_PAGE = "this_page", "At the bottom of this page"
+
+    all_content_location = models.CharField(
+        max_length=10,
+        choices=AllContentLocation.choices,
+        default=AllContentLocation.ALL_PAGE,
+        verbose_name="Where all content is listed",
+        help_text="Every entry, with its filters.",
+    )
+
+    template = "catalogue/main_page.html"
     tags = ClusterTaggableManager(through="govuk.ContentMainPageTag", blank=True)
 
     content_panels = base_content_panels() + [
+        FieldPanel("all_content_location", widget=RadioSelect),
         CatalogueToolsPanel(heading="Catalogue import and export"),
     ]
     settings_panels = content_settings_panels()
@@ -176,15 +197,46 @@ class ContentMainPage(
     class Meta:
         verbose_name = "content main page"
 
+    @property
+    def lists_all_here(self) -> bool:
+        return catalogue_enabled() and self.all_content_location == self.AllContentLocation.THIS_PAGE
+
+    def all_content_url(self, request=None) -> str:
+        url = self.get_url(request) or ""
+        if not url:
+            return ""
+        return f"{url}#{presentation.ALL_CONTENT_ID}" if self.lists_all_here else f"{url.rstrip('/')}/all/"
+
+    @path("")
+    def index_route(self, request, *args, **kwargs):
+        # catalogue.js asks the page it is on for the counts.
+        if self.lists_all_here and presentation.wants_counts(request):
+            return presentation.counts_response(self.entries(), request)
+        return super().index_route(request, *args, **kwargs)
+
     @path("all/")
     def serve_all(self, request):
         # Shadows a child page with the slug ``all``.
         if not catalogue_enabled():
             raise Http404
+        if self.lists_all_here:
+            # Temporary: the setting can be changed back. Keeps the filters.
+            query = request.GET.urlencode()
+            return HttpResponseRedirect(
+                (self.get_url(request) or "/") + (f"?{query}" if query else "") + f"#{presentation.ALL_CONTENT_ID}"
+            )
+        if presentation.wants_counts(request):
+            return presentation.counts_response(self.entries(), request)
         # "all" carries its heading in the content, not the main page's hero.
         self.hero_style = HeroStyle.NONE
         context = presentation.all_context(self, request)
         return self.render(request, template="catalogue/all_page.html", context_overrides=context)
+
+    def get_context(self, request, *args, **kwargs):
+        context = super().get_context(request, *args, **kwargs)
+        if self.lists_all_here:
+            context.update(presentation.all_listing_context(self, request))
+        return context
 
     def entries(self):
         return presentation.live_entries(Page.objects.descendant_of(self))
@@ -203,7 +255,7 @@ class ContentGroupPage(CatalogueFlagMixin, Page):
     )
 
     parent_page_types = ["govuk.ContentMainPage"]
-    subpage_types = ENTRY_PAGE_TYPES
+    subpage_types = []
     template = "catalogue/group_page.html"
 
     content_panels = Page.content_panels + [FieldPanel("description"), FieldPanel("body")]
@@ -211,6 +263,18 @@ class ContentGroupPage(CatalogueFlagMixin, Page):
 
     class Meta:
         verbose_name = "content group page"
+
+    def serve(self, request, *args, **kwargs):
+        if catalogue_enabled() and presentation.wants_counts(request):
+            return presentation.counts_response(self.entries(), request)
+        return super().serve(request, *args, **kwargs)
+
+    def entries(self):
+        # One relation per entry page type, so one subquery each.
+        listed = Q()
+        for model in entry_page_models():
+            listed |= Q(pk__in=model.objects.filter(groups=self).values("pk"))
+        return presentation.live_entries(Page.objects.filter(listed))
 
     def get_context(self, request, *args, **kwargs):
         context = super().get_context(request, *args, **kwargs)
@@ -228,6 +292,20 @@ def entry_type_field(layout: str | None = None):
     )
 
 
+class ContentEntryPageForm(WagtailAdminPageForm):
+    """Offers only the groups of the entry's own catalogue."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "groups" not in self.fields:
+            return
+        main_page = self.parent_page or (self.instance.get_parent() if self.instance.pk else None)
+        groups = ContentGroupPage.objects.none()
+        if main_page is not None:
+            groups = ContentGroupPage.objects.child_of(main_page).order_by("path")
+        self.fields["groups"].queryset = groups
+
+
 class ContentEntryPage(CatalogueFlagMixin, Page):
     layout: str = ""
     # False on the generic and external pages, which take any type.
@@ -243,10 +321,16 @@ class ContentEntryPage(CatalogueFlagMixin, Page):
     primary = models.BooleanField(
         default=False,
         verbose_name="Primary",
-        help_text="Listed first in its section, with a darker edge to its card.",
+        help_text="Listed first in its section, with a starred corner on its card.",
     )
     withdrawn = models.BooleanField(
         default=False, help_text="Still listed, with a withdrawn notice."
+    )
+    groups = ParentalManyToManyField(
+        "govuk.ContentGroupPage",
+        related_name="+",
+        blank=True,
+        help_text="The groups it is listed in. In none, it is still in all content and search.",
     )
     scope = models.ForeignKey(
         "govuk.CatalogueScope", on_delete=models.PROTECT, related_name="+"
@@ -278,8 +362,9 @@ class ContentEntryPage(CatalogueFlagMixin, Page):
         verbose_name="Related entries",
     )
 
-    parent_page_types = ["govuk.ContentGroupPage"]
+    parent_page_types = ["govuk.ContentMainPage"]
     settings_panels = page_settings_panels()
+    base_form_class = ContentEntryPageForm
 
     class Meta:
         abstract = True
@@ -299,6 +384,7 @@ class ContentEntryPage(CatalogueFlagMixin, Page):
                 [
                     # A Select, as the snippet chooser ignores limit_choices_to.
                     FieldPanel("entry_type", widget=Select, help_text=type_help),
+                    FieldPanel("groups", widget=CheckboxSelectMultiple),
                     FieldPanel("short_description"),
                     FieldPanel("long_description"),
                     FieldPanel("primary"),
@@ -460,7 +546,7 @@ class ContentEntryToolPage(ContentEntryPage):
 class ContentEntryGenericPage(ContentEntryPage):
     """An entry of any type, its body laid out as a content page's."""
 
-    layout = GENERIC_LAYOUT
+    layout = CatalogueLayout.GENERIC
     type_follows_layout = False
     entry_type = entry_type_field()
     body = StreamField(CatalogueBodyBlock(), blank=True, use_json_field=True)

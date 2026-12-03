@@ -20,7 +20,7 @@
         {% endif %}
     {% endif %}
                     {% if value.heading %}
-                        <h2 class="govuk-heading-l body-banner__heading">{{ value.heading }}</h2>
+                        <h2 class="govuk-heading-l body-banner__heading"{% if heading_ids.0 %} id="{{ heading_ids.0 }}"{% endif %}>{{ value.heading }}</h2>
                     {% endif %}
                     {% if value.text %}
                         <div class="govuk-body-l rich-text-content body-banner__text">{{ value.text|richtext }}</div>

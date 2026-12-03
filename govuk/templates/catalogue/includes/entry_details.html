@@ -35,10 +35,12 @@
         {% endif %}
     </dl>
     <div class="app-catalogue-details__badges">
-        <p class="govuk-body-s govuk-!-font-weight-bold govuk-!-margin-bottom-1">Professions</p>
-        <ul class="app-catalogue-badges">
-            {% for profession in entry.professions %}<li><strong class="app-catalogue-badge">{{ profession }}</strong></li>{% endfor %}
-        </ul>
+        {% if entry.professions %}
+            <p class="govuk-body-s govuk-!-font-weight-bold govuk-!-margin-bottom-1">Professions</p>
+            <ul class="app-catalogue-badges">
+                {% for profession in entry.professions %}<li><strong class="app-catalogue-badge">{{ profession }}</strong></li>{% endfor %}
+            </ul>
+        {% endif %}
         <p class="govuk-body-s govuk-!-font-weight-bold govuk-!-margin-bottom-1">Topics</p>
         <ul class="app-catalogue-badges">
             {% for tag in entry.tags %}<li><strong class="app-catalogue-badge app-catalogue-badge--grey">{{ tag }}</strong></li>{% endfor %}

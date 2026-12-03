@@ -11,6 +11,10 @@
     color: #505a5f;
 }
 
+.app-ai-search-more__content {
+    padding-top: 15px;
+}
+
 /* The orb is isolated so its circles multiply only with each other, not the grey box. */
 .app-ai-search-thinking {
     display: flex;
