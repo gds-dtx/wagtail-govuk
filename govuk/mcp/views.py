@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.csp import CSP
 from django.views.decorators.http import require_http_methods
@@ -83,6 +84,6 @@ def connected_apps_view(request):
         if client is not None:
             MCPConsent.objects.filter(user=request.user, client=client).delete()
             revoke_for(request.user, client)
-        return HttpResponseRedirect(request.path)
+        return HttpResponseRedirect(reverse("govuk_mcp_apps"))
     consents = MCPConsent.objects.filter(user=request.user).select_related("client").order_by("-created_at")
     return render(request, "mcp_auth/apps.html", {"consents": consents})
