@@ -5,14 +5,15 @@ Kept free of the MCP SDK so the site's own search can use it too.
 
 import logging
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
 from django.db import connections
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import F, OuterRef, Q, Subquery, Window
+from django.db.models.functions import RowNumber
 from wagtail.models import Site
 
 from govuk.features import catalogue_enabled
@@ -53,6 +54,8 @@ FUSION_WEIGHTS = {
     "meaning_documents": 1.0,
 }
 MEANING_SECTIONS = 50
+# Fusion ranks chunks, so one long document's many near sections would push every other document down.
+MEANING_SECTIONS_PER_DOCUMENT = 10
 MEANING_DOCUMENTS = 20
 
 SEMANTIC_OK, SEMANTIC_OFF, SEMANTIC_UNAVAILABLE = "ok", "off", "unavailable"
@@ -446,9 +449,12 @@ def _sqlite_documents(documents, query) -> list[tuple[IndexedDocument, float]]:
 
 def _meaning_sections(chunks, vector, model_key: str, postgres: bool) -> list[tuple[IndexedChunk, float]]:
     chunks = chunks.exclude(embedding_hash="").select_related("document__site")
+    per_document = MEANING_SECTIONS_PER_DOCUMENT
     if postgres:
-        return _postgres_closest(chunks, vector, model_key, MEANING_SECTIONS, ("document_id", "position"))
-    return _python_closest(chunks, vector, model_key, MEANING_SECTIONS)
+        return _postgres_closest(
+            chunks, vector, model_key, MEANING_SECTIONS, ("document_id", "position"), per_document=per_document
+        )
+    return _python_closest(chunks, vector, model_key, MEANING_SECTIONS, per_document=per_document)
 
 
 def _meaning_documents(documents, vector, model_key: str, postgres: bool) -> list[tuple[IndexedDocument, float]]:
@@ -458,22 +464,27 @@ def _meaning_documents(documents, vector, model_key: str, postgres: bool) -> lis
     return _python_closest(documents, vector, model_key, MEANING_DOCUMENTS)
 
 
-def _postgres_closest(rows, vector, model_key: str, limit: int, tie_break: tuple) -> list[tuple]:
-    """Exact nearest neighbours by cosine distance; no ANN index needed at this size."""
+def _postgres_closest(
+    rows, vector, model_key: str, limit: int, tie_break: tuple, *, per_document: int | None = None
+) -> list[tuple]:
+    """Exact nearest neighbours by cosine distance; no ANN index needed at this size.
+
+    ``per_document``: chunks only, at most that many from each document.
+    """
     from pgvector.django import CosineDistance
 
     stored = ContentEmbedding.objects.filter(model=model_key, text_hash=OuterRef("embedding_hash")).values(
         "vector"
     )[:1]
-    ranked = (
-        rows.annotate(distance=CosineDistance(Subquery(stored), vector))
-        .filter(distance__isnull=False)
-        .order_by("distance", *tie_break)[:limit]
-    )
+    ranked = rows.annotate(distance=CosineDistance(Subquery(stored), vector)).filter(distance__isnull=False)
+    if per_document:
+        nearest_in_document = Window(RowNumber(), partition_by=F("document_id"), order_by=[F("distance"), *tie_break])
+        ranked = ranked.annotate(place=nearest_in_document).filter(place__lte=per_document)
+    ranked = ranked.order_by("distance", *tie_break)[:limit]
     return [(row, 1.0 - float(row.distance)) for row in ranked]
 
 
-def _python_closest(rows, vector, model_key: str, limit: int) -> list[tuple]:
+def _python_closest(rows, vector, model_key: str, limit: int, *, per_document: int | None = None) -> list[tuple]:
     """As ``_postgres_closest``, in Python, since SQLite has no vector type."""
     rows = list(rows)
     stored = dict(
@@ -487,6 +498,14 @@ def _python_closest(rows, vector, model_key: str, limit: int) -> list[tuple]:
         if row.embedding_hash in stored
     ]
     scored.sort(key=lambda pair: -pair[1])
+    if per_document:
+        taken = Counter()
+        kept = []
+        for row, score in scored:
+            if taken[row.document_id] < per_document:
+                taken[row.document_id] += 1
+                kept.append((row, score))
+        scored = kept
     return scored[:limit]
 
 

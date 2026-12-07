@@ -2,6 +2,7 @@
 
 import io
 import json
+from collections import Counter
 from io import StringIO
 from unittest import mock
 
@@ -9,10 +10,11 @@ from botocore.exceptions import ClientError
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import CommandError, call_command
+from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
 from wagtail.models import Page, Site
 
-from govuk.content_index import embeddings, indexer
+from govuk.content_index import embeddings, indexer, search as search_module
 from govuk.content_index.embeddings import (
     BedrockEmbedder,
     EmbeddingError,
@@ -189,6 +191,24 @@ class HybridSearchTests(WithFakeModel):
         kept = search("poem about cats", mode=HYBRID, min_similarity=0.3).hits
         self.assertTrue(everything)
         self.assertEqual(kept, [])
+
+    def test_one_document_takes_only_so_many_of_the_nearest_sections(self):
+        sections = "".join(f"<h2>Card payments {n}</h2><p>Take card payments.</p>" for n in range(4))
+        guide = publish_page("Payments guide", sections)
+        indexer.index_page(guide)
+        embed_missing(embedder=self.fake)
+        vector = embeddings.embed_query("card payments", self.fake)
+        postgres = connection.vendor == "postgresql"
+
+        def per_document(cap):
+            with mock.patch.object(search_module, "MEANING_SECTIONS_PER_DOCUMENT", cap):
+                found = search_module._meaning_sections(IndexedChunk.objects.all(), vector, self.fake.key, postgres)
+            return Counter(chunk.document.title for chunk, _ in found)
+
+        self.assertEqual(per_document(10)["Payments guide"], 4)
+        capped = per_document(2)
+        self.assertEqual(capped["Payments guide"], 2)
+        self.assertEqual(capped["GOV.UK Pay"], 1)
 
     def test_hits_leave_the_documents_markdown_unread(self):
         # Each chunk row would carry its own copy; a harvested entry's runs to megabytes.
