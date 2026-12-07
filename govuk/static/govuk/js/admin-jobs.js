@@ -1,11 +1,11 @@
-// Content catalogue › Index: sends a running job's steps one after another.
+// Sends a running admin job's steps one after another (govuk/admin_jobs.py).
 // Without this script, "Run the next step" sends one step per click.
 (() => {
-  const box = document.querySelector("[data-index-job]");
+  const box = document.querySelector("[data-admin-job]");
   if (!box) return;
-  const form = box.querySelector("[data-index-continue]");
-  const status = box.querySelector("[data-index-status]");
-  const bar = box.querySelector("[data-index-progress]");
+  const form = box.querySelector("[data-admin-job-continue]");
+  const status = box.querySelector("[data-admin-job-status]");
+  const bar = box.querySelector("[data-admin-job-progress]");
   const token = form.querySelector("input[name=csrfmiddlewaretoken]").value;
   const MAX_ERRORS = 3;
   let running = false;
@@ -14,7 +14,9 @@
 
   const show = (job) => {
     const pages = job.pages === null ? "" : ` (${job.pages} pages fetched)`;
-    status.textContent = `${job.phase}: ${job.done} of ${job.total} ${job.units}${pages}.`;
+    status.textContent = job.total
+      ? `${job.phase}: ${job.done} of ${job.total} ${job.units}${pages}.`
+      : `${job.phase}${pages}…`;
     bar.max = Math.max(job.total, 1);
     bar.value = job.done;
   };

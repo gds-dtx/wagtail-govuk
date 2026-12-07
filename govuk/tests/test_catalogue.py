@@ -23,6 +23,7 @@ from govuk.catalogue.colours import (
     tag_colours,
 )
 from govuk.models import (
+    AdminJob,
     CatalogueScope,
     CatalogueType,
     ContentEntryExternalPage,
@@ -46,6 +47,7 @@ from govuk.tests.catalogue_helpers import (
     import_fixture,
     make_content_main_page,
 )
+from govuk.tests.helpers import run_admin_job
 
 
 class CatalogueTestCase(TestCase):
@@ -585,10 +587,10 @@ class AdminTests(CatalogueTestCase):
         self.client.force_login(self.admin)
         archive = self.client.get(self.export_url).content
         other = make_content_main_page(self.root, title="Other", slug="other")
-        response = self.client.post(
-            reverse("govuk_catalogue_import", args=[other.pk]),
-            {"zip_file": SimpleUploadedFile("c.zip", archive, "application/zip")},
-        )
+        url = reverse("govuk_catalogue_import", args=[other.pk])
+        response = self.client.post(url, {"zip_file": SimpleUploadedFile("c.zip", archive, "application/zip")})
+        self.assertRedirects(response, url)
+        response = run_admin_job(self.client, AdminJob.objects.get(lane=f"catalogue-import:{other.pk}"))
         self.assertContains(response, "pages created")
         self.assertTrue(ContentGroupPage.objects.child_of(other).filter(slug="methods").exists())
 

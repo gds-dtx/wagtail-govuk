@@ -85,3 +85,22 @@ def mcp_token(user=None, *, client_id: str = "test-client", lifetime=None) -> st
         expires_at=timezone.now() + (lifetime or timedelta(hours=1)),
     )
     return token
+
+
+def run_admin_job(client, job, *, limit: int = 500):
+    """Sends ``job``'s steps as its page would, until it ends; then its page, with the job's flash messages."""
+    from django.urls import reverse
+
+    from govuk import admin_jobs
+    from govuk.models import AdminJob
+
+    for _ in range(limit):
+        job.refresh_from_db()
+        if job.state != AdminJob.State.RUNNING:
+            break
+        response = client.post(reverse("govuk_admin_job_step", args=[job.pk]), HTTP_ACCEPT="application/json")
+        if response.status_code != 200:
+            raise AssertionError(f"A step answered {response.status_code}: {response.content[:300]!r}")
+    else:
+        raise AssertionError("The job never finished.")
+    return client.get(admin_jobs.kind_of(job).home_url(job))

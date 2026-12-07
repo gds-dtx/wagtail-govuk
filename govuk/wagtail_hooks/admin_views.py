@@ -21,6 +21,7 @@ from wagtail.admin.menu import MenuItem
 from wagtail.models import Page, Site
 from wagtail.permission_policies import ModelPermissionPolicy
 
+from govuk import admin_jobs, page_import_job
 from govuk.content_discovery import ContentDiscoveryError, sync_content_discovery_source
 from govuk.content_discovery.csv_import import (
     ContentDiscoverySourceImportError,
@@ -39,11 +40,13 @@ from govuk.models import (
 from govuk.page_import_export import (
     PAGE_EXPORT_FORMAT,
     build_page_export_payload,
+    check_payload,
     dump_payload_as_json,
-    import_pages_from_payload,
 )
 from govuk.reports import PageUsefulnessReportView
 from govuk.utils import row_id_from_text
+
+from .admin_jobs import job_context
 
 
 def _content_discovery_edit_url(site_id: int) -> str:
@@ -227,11 +230,15 @@ def pages_import_export_index_view(request):
         return redirect(reverse("wagtailadmin_home"))
 
     skills_feature_enabled = settings.FEATURE_FLAGS.get("SKILLS")
+    job = admin_jobs.latest(page_import_job.lane(selected_site))
+    jobs = job_context(request, job)
 
     return render(
         request,
         "govuk/admin/pages_import_export.html",
         {
+            **jobs,
+            "import_result": page_import_job.result(job) if job and not jobs["running"] else None,
             "header_title": "Import / Export",
             "page_title": "Import / Export",
             "page_subtitle": f"Site: {selected_site.hostname}",
@@ -390,54 +397,20 @@ def pages_import_view(request):
         )
         return redirect(redirect_url)
 
-    result = import_pages_from_payload(
-        payload=payload,
-        site=selected_site,
-        user=request.user,
-    )
-    if not result.processed and result.errors:
-        # Nothing in the file was even a page, a skill or a role to look at.
-        # "Import complete" over a file that turned out not to be an export
-        # reads as success at the very moment someone is checking whether the
-        # content moved, with the reason it did not only in the line beneath.
-        # Every reason, not the first: a file can be refused for several at
-        # once, and the ones not shown would be met one at a time, an upload
-        # apiece.
-        messages.error(
-            request, f"Nothing was imported. {_errors_preview(result.errors)}"
-        )
+    # Checked here; written in the import's job, a few pages a step.
+    result, ok = check_payload(payload)
+    if not ok:
+        for level, text in page_import_job.result_messages(result):
+            getattr(messages, level)(request, text)
         return redirect(redirect_url)
-
-    drafted_note = (
-        f" {result.drafted} left as drafts for a publisher to review."
-        if result.drafted
-        else ""
-    )
-    messages.success(
-        request,
-        (
-            "Import complete. "
-            f"Processed {result.processed}, created {result.created}, "
-            f"updated {result.updated}, skipped {result.skipped}.{drafted_note}"
-        ),
-    )
-    if result.notes:
-        # What the import did beyond adding and updating what was in the file,
-        # such as replacing a placeholder home page: the counts don't show it.
-        messages.info(request, " ".join(result.notes))
-    if result.errors:
-        messages.warning(
-            request, f"Some items were skipped: {_errors_preview(result.errors)}"
-        )
-
+    if admin_jobs.unfinished(page_import_job.lane(selected_site)) is not None:
+        messages.warning(request, "An import into this site has not finished: continue or stop it first.")
+        return redirect(redirect_url)
+    page_import_job.start(payload, site=selected_site, user=request.user, result=result)
     return redirect(redirect_url)
 
 
-def _errors_preview(errors: list[str]) -> str:
-    preview = "; ".join(errors[:3])
-    if len(errors) > 3:
-        preview = f"{preview}; and {len(errors) - 3} more."
-    return preview
+_errors_preview = page_import_job.errors_preview
 
 
 @require_admin_access

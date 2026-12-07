@@ -8,16 +8,17 @@ from django.db.models import Count, Max
 from django.utils import timezone
 
 from govuk.models import (
+    AdminJob,
     AISearchUsage,
     ContentEmbedding,
     HarvestedSource,
     IndexedChunk,
     IndexedDocument,
-    IndexJob,
 )
 
 from .embeddings import get_embedder
 from .indexer import INDEX_VERSION
+from .jobs import LANE
 
 FAILING_SHOWN = 20
 RECENT_JOBS = 10
@@ -92,5 +93,5 @@ def index_status() -> dict:
             "failing": list(failing.order_by("-failures", "url")[:FAILING_SHOWN]),
             "failing_total": failing.count(),
         },
-        "jobs": list(IndexJob.objects.select_related("started_by")[:RECENT_JOBS]),
+        "jobs": list(AdminJob.objects.filter(lane=LANE).select_related("started_by")[:RECENT_JOBS]),
     }

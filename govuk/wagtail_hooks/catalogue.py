@@ -19,7 +19,6 @@ from govuk.catalogue.import_catalogue import (
     MAX_ZIP_BYTES,
     files_from_github,
     files_from_zip,
-    import_catalogue,
 )
 from govuk.features import catalogue_enabled, content_index_enabled
 from govuk.models import (
@@ -76,19 +75,30 @@ def _main_page_for(request, page_id):
 
 
 def catalogue_import_view(request, page_id):
+    """The import form, then the import's job: the files are read here, the entries in its steps."""
+    from govuk import admin_jobs
+    from govuk.catalogue import import_job
+    from govuk.catalogue.catalogue import read_catalogue
+
+    from .admin_jobs import job_context
+
     page, denied = _main_page_for(request, page_id)
     if denied:
         return denied
     if request.method not in ("GET", "POST"):
         return HttpResponseNotAllowed(["GET", "POST"])
 
-    result, error = None, ""
+    error = ""
     form = (
         CatalogueImportForm(request.POST, request.FILES)
         if request.method == "POST"
         else CatalogueImportForm()
     )
     if request.method == "POST" and form.is_valid():
+        existing = admin_jobs.unfinished(import_job.lane(page))
+        if existing is not None:
+            messages.warning(request, "An import into this page has not finished: continue or stop it first.")
+            return redirect("govuk_catalogue_import", page.pk)
         data = form.cleaned_data
         try:
             if data["zip_file"]:
@@ -97,7 +107,12 @@ def catalogue_import_view(request, page_id):
                 files, repository = files_from_github(
                     data["repository"].strip(), branch=data["branch"].strip()
                 )
-            result = import_catalogue(
+            # A catalogue that cannot be read is an error here, before any job.
+            read_catalogue(files)
+        except GuidanceSyncError as exc:
+            error = str(exc)
+        else:
+            import_job.start(
                 page,
                 files,
                 repository=repository,
@@ -105,16 +120,18 @@ def catalogue_import_view(request, page_id):
                 update_existing=data["update"],
                 user=request.user,
             )
-        except GuidanceSyncError as exc:
-            error = str(exc)
+            return redirect("govuk_catalogue_import", page.pk)
 
+    job = admin_jobs.latest(import_job.lane(page))
+    context = job_context(request, job)
     return render(
         request,
         "wagtailadmin/catalogue/import.html",
         {
             "page": page,
             "form": form,
-            "result": result,
+            **context,
+            "result": import_job.result(job) if job and not context["running"] else None,
             "error": error,
             "edit_url": reverse("wagtailadmin_pages:edit", args=[page.pk]),
             "explore_url": reverse("wagtailadmin_explore", args=[page.pk]),

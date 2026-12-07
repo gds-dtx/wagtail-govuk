@@ -5,12 +5,18 @@ import tempfile
 import zipfile
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 import yaml
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 from wagtail.models import Page, Site
 
+from govuk import admin_jobs
+from govuk.catalogue import import_job
 from govuk.catalogue.bundle import GuidanceSyncError
 from govuk.catalogue.catalogue import read_catalogue
 from govuk.catalogue.export_catalogue import export_catalogue
@@ -26,6 +32,7 @@ from govuk.catalogue.markdown_blocks import (
 )
 from govuk.catalogue.presentation import _contents, add_heading_anchors
 from govuk.models import (
+    AdminJob,
     CatalogueProfession,
     CatalogueScope,
     CatalogueType,
@@ -53,6 +60,7 @@ from govuk.tests.catalogue_helpers import (
     import_fixture,
     make_content_main_page,
 )
+from govuk.tests.helpers import run_admin_job
 
 
 def _groups(main_page=None) -> dict[str, list[str]]:
@@ -817,3 +825,88 @@ class BlockRenderingTests(SimpleTestCase):
                 {"text": "Why it matters", "anchor": "why-it-matters-1", "children": []},
             ],
         )
+
+
+@override_settings(FEATURE_FLAGS=catalogue_flags())
+class ImportJobTests(CatalogueImportTestCase):
+    """The admin's import runs as a job, a few entries a step."""
+
+    def _related(self, main_page) -> dict[str, list[str]]:
+        from govuk.models import entry_page_models
+
+        pages = Page.objects.type(*entry_page_models()).descendant_of(main_page).specific()
+        return {page.slug: [block.value.slug for block in page.related_entries] for page in pages}
+
+    def test_a_stepped_import_makes_what_a_whole_one_does(self):
+        github = FakeGitHub()
+        expected = import_catalogue(self.page, catalogue_files(), fetch=github)
+        stepped = make_content_main_page(self.root, title="Stepped", slug="stepped")
+        job = import_job.start(stepped, catalogue_files())
+        steps = 0
+        with mock.patch.object(admin_jobs, "STEP_SECONDS", 0):
+            while job.state == AdminJob.State.RUNNING:
+                job = admin_jobs.step(job, fetch=github)
+                steps += 1
+        self.assertEqual(job.state, AdminJob.State.DONE, job.message)
+        self.assertGreater(steps, 5)
+        self.assertEqual(_tree(stepped), _tree(self.page))
+        self.assertEqual(_groups(stepped), _groups(self.page))
+        self.assertEqual(self._related(stepped), self._related(self.page))
+        result = import_job.result(job)
+        self.assertEqual((result.created, result.updated, result.skipped), (expected.created, expected.updated, expected.skipped))
+        self.assertEqual(result.warnings, expected.warnings)
+        self.assertEqual(job.message, expected.summary())
+        self.assertIsNone(job.payload)
+
+
+@override_settings(FEATURE_FLAGS=catalogue_flags())
+class ImportJobAdminTests(CatalogueImportTestCase):
+    def setUp(self):
+        super().setUp()
+        self.admin = get_user_model().objects.create_superuser("admin", "a@example.gov.uk", "x")
+        self.client.force_login(self.admin)
+        self.url = reverse("govuk_catalogue_import", args=[self.page.pk])
+
+    def test_github_is_downloaded_once_and_the_summary_shown_at_the_end(self):
+        github = FakeGitHub()
+        with mock.patch("govuk.catalogue.import_catalogue.fetch_repository", github):
+            response = self.client.post(self.url, {"repository": "example/catalogue"})
+            self.assertRedirects(response, self.url)
+            page = self.client.get(self.url)
+            self.assertContains(page, "data-autostart")
+            self.assertContains(page, "admin-jobs.js")
+            response = run_admin_job(self.client, AdminJob.objects.get())
+        self.assertEqual(github.calls.count("example/catalogue"), 1)
+        self.assertContains(response, "Imported. ")
+        self.assertContains(response, "pages created")
+        self.assertTrue(ContentGroupPage.objects.child_of(self.page).filter(slug="methods").exists())
+
+    def test_a_catalogue_that_cannot_be_read_is_an_error_with_no_job(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("README.md", "Not a catalogue.")
+        response = self.client.post(self.url, {"zip_file": SimpleUploadedFile("c.zip", archive.getvalue(), "application/zip")})
+        self.assertContains(response, "Nothing was imported.")
+        self.assertFalse(AdminJob.objects.exists())
+
+    def test_one_import_at_a_time_into_a_page(self):
+        first = import_job.start(self.page, catalogue_files(), user=self.admin)
+        with mock.patch("govuk.catalogue.import_catalogue.fetch_repository", FakeGitHub()):
+            response = self.client.post(self.url, {"repository": "example/catalogue"}, follow=True)
+        self.assertContains(response, "has not finished")
+        self.assertEqual(list(AdminJob.objects.values_list("pk", flat=True)), [first.pk])
+
+    def test_only_its_starter_or_a_superuser_with_publish_permission_steps_it(self):
+        job = import_job.start(self.page, catalogue_files(), user=self.admin)
+        step_url = reverse("govuk_admin_job_step", args=[job.pk])
+        for group in ("Moderators", "Editors"):
+            user = get_user_model().objects.create_user(group.lower(), f"{group}@example.gov.uk", "x")
+            user.groups.add(Group.objects.get(name=group))
+            self.client.force_login(user)
+            with self.subTest(group=group):
+                response = self.client.post(step_url, HTTP_ACCEPT="application/json")
+                self.assertRedirects(response, reverse("wagtailadmin_home"), fetch_redirect_response=False)
+        job.refresh_from_db()
+        self.assertIsNone(job.stepped_at)

@@ -9,6 +9,7 @@ pull in every submodule for its hooks to fire:
 * ``viewsets`` -- the snippet viewsets (tags, external content, the Capability
   Framework group, feedback). The classes are defined here; the imperative
   registration below decides which are switched on.
+* ``admin_jobs`` -- stepping and stopping long admin jobs (``govuk.admin_jobs``).
 * ``content_index`` -- Content catalogue › Index: the content index's state and jobs.
 * ``admin_views`` -- the pages import/export, content-discovery and EdDSA-key
   admin views, and the ``register_admin_menu_item`` / ``register_admin_urls`` /
@@ -31,7 +32,7 @@ from govuk.models import (
     SidebarSettings,
 )
 
-from . import admin_views, catalogue, content_index  # noqa: F401  (imported for their hook registrations)
+from . import admin_jobs, admin_views, catalogue, content_index  # noqa: F401  (imported for their hook registrations)
 from .rich_text import (
     GOVUK_BUTTON_ENTITY_TYPE,
     GOVUK_BUTTON_FEATURE,

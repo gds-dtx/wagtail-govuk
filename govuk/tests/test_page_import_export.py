@@ -78,9 +78,17 @@ class ImportExportTestCase(TestCase):
         return import_pages_from_payload(payload=payload, site=self.site, user=user or self.user)
 
     def _post_import(self, payload: dict | bytes, *, follow: bool = True):
-        """Upload a file through the admin import view."""
+        """Upload a file through the admin import view, then send its job's steps, as its page would.
+
+        Followed, the response is the page after the last step, with the import's flash messages.
+        """
+        from govuk import page_import_job
+        from govuk.models import AdminJob
+        from govuk.tests.helpers import run_admin_job
+
         content = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
-        return self.client.post(
+        before = set(AdminJob.objects.values_list("pk", flat=True))
+        response = self.client.post(
             self.import_url,
             data={
                 "site_id": self.site.pk,
@@ -88,8 +96,12 @@ class ImportExportTestCase(TestCase):
                     "export.json", content, content_type="application/json"
                 ),
             },
-            follow=follow,
         )
+        job = AdminJob.objects.filter(lane=page_import_job.lane(self.site)).exclude(pk__in=before).first()
+        if job is None:
+            return self.client.get(response["Location"]) if follow else response
+        page = run_admin_job(self.client, job)
+        return page if follow else response
 
     @staticmethod
     def _messages(response) -> list[str]:
@@ -1374,3 +1386,96 @@ class FrameworkWordingWithTheFrameworkOffTests(ImportExportTestCase):
             CapabilityFrameworkWordingSettings.for_site(self.site).updates_heading,
             "Updates",
         )
+
+
+class PageImportJobTests(ImportExportTestCase):
+    """The admin's import runs as a job, a few pages a step, doing what a whole import does."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = self.admin = self._superuser()
+        self.client.force_login(self.admin)
+
+    def _payload(self) -> dict:
+        def page(slug, *children, model="govuk.ContentPage"):
+            return {"model": model, "settings": {"title": slug.title(), "slug": slug}, "fields": {}, "children": list(children)}
+
+        return {
+            "format": PAGE_EXPORT_FORMAT,
+            "tags": [{"slug": "alpha", "name": "Alpha"}],
+            "skills": [{"slug": f"skill-{n}", "title": f"Skill {n}"} for n in range(3)],
+            "roles": [{"slug": "role-one", "title": "Role one", "levels": []}],
+            "pages": [
+                page("guides", page("first", page("deeper")), page("second")),
+                page("broken", page("never-seen"), model="govuk.NoSuchPage"),
+                page("about"),
+            ],
+        }
+
+    @staticmethod
+    def _tree():
+        return sorted((page.url_path, type(page.specific).__name__, page.title) for page in Page.objects.filter(depth__gt=1))
+
+    def test_a_stepped_import_does_what_a_whole_one_does(self):
+        from django.db import transaction
+
+        from govuk import admin_jobs, page_import_job
+        from govuk.models import AdminJob
+
+        with transaction.atomic():
+            whole = self._import(self._payload(), user=self.admin)
+            expected_tree = self._tree()
+            transaction.set_rollback(True)
+
+        with patch.object(admin_jobs, "STEP_SECONDS", 0):
+            self._post_import(self._payload())
+        job = AdminJob.objects.get(lane=page_import_job.lane(self.site))
+        self.assertEqual(job.state, AdminJob.State.DONE, job.message)
+        result = page_import_job.result(job)
+        self.assertEqual(
+            (result.processed, result.created, result.updated, result.skipped, result.errors),
+            (whole.processed, whole.created, whole.updated, whole.skipped, whole.errors),
+        )
+        self.assertEqual(self._tree(), expected_tree)
+        # A page whose parent failed is left out, as it always was.
+        self.assertFalse(Page.objects.filter(slug="never-seen").exists())
+        self.assertTrue(Page.objects.filter(slug="deeper").exists())
+        self.assertIsNone(job.payload)
+
+    def test_the_last_step_shows_the_imports_messages_and_the_page_its_result(self):
+        response = self._post_import(self._payload())
+        text = self._message_text(response)
+        self.assertIn("Import complete. Processed", text)
+        self.assertIn("Some items were skipped: Skipped page with unknown model 'govuk.NoSuchPage'.", text)
+        self.assertContains(response, "Last import")
+        self.assertContains(response, "1 item skipped")
+
+    def test_a_file_refused_before_anything_is_written_starts_no_job(self):
+        from govuk.models import AdminJob
+
+        response = self._post_import({"format": PAGE_EXPORT_FORMAT, "pages": []})
+        self.assertIn("Nothing was imported.", self._message_text(response))
+        self.assertFalse(AdminJob.objects.exists())
+
+    def test_one_import_at_a_time_and_only_its_starter_steps_it(self):
+        from govuk.models import AdminJob
+
+        def upload():
+            content = json.dumps(self._payload()).encode("utf-8")
+            data = {"site_id": self.site.pk, "json_file": SimpleUploadedFile("export.json", content, content_type="application/json")}
+            return self.client.post(self.import_url, data=data, follow=True)
+
+        upload()
+        job = AdminJob.objects.get()
+        self.assertIn("has not finished", self._message_text(upload()))
+        self.assertEqual(AdminJob.objects.count(), 1)
+
+        editor = get_user_model().objects.create_user("editor", "editor@example.gov.uk", "x")
+        editor.groups.add(Group.objects.get(name="Editors"))
+        self.client.force_login(editor)
+        response = self.client.post(reverse("govuk_admin_job_step", args=[job.pk]), HTTP_ACCEPT="application/json")
+        self.assertRedirects(response, reverse("wagtailadmin_home"), fetch_redirect_response=False)
+        self.client.force_login(self.admin)
+        page = self.client.get(f"{self.index_url}?site_id={self.site.pk}")
+        self.assertContains(page, "data-autostart")
+        self.assertContains(page, "admin-jobs.js")

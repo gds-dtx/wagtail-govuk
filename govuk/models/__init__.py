@@ -14,6 +14,7 @@ string references (``"govuk.GovukRole"``) so nothing here depends on import
 order across submodules.
 """
 
+from .admin_jobs import AdminJob
 from .ai_search import AISearchClaim, AISearchPreference, AISearchUsage
 from .blocks import (
     ContentBodyBlock,
@@ -80,7 +81,6 @@ from .content_index import (
     HarvestedSource,
     IndexedChunk,
     IndexedDocument,
-    IndexJob,
 )
 from .cookies import AnalyticsSettings, CookieSettings
 from .feedback import Feedback, PageUsefulnessVote
@@ -162,6 +162,7 @@ for _cls in (GovukTableBlock, InsetTextBlock, SectionBreakBlock, RoleRenderingMi
 del _cls
 
 __all__ = [
+    "AdminJob",
     "AuthenticatedRedirectRule",
     "AuthenticatedRedirectSettings",
     "BaseContentPage",
@@ -199,7 +200,6 @@ __all__ = [
     "CustomiseSettings",
     "ContentEmbedding",
     "HarvestedSource",
-    "IndexJob",
     "IndexedChunk",
     "IndexedDocument",
     "SearchSettings",

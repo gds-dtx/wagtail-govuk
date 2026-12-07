@@ -1,0 +1,26 @@
+{% load i18n %}
+{# A running admin job: needs job, progress and autostart (wagtail_hooks.admin_jobs.job_context) and admin-jobs.js. #}
+<div data-admin-job {% if autostart %}data-autostart{% endif %}>
+    <p class="w-mb-2">
+        <strong>{{ job.get_kind_display }}</strong>,
+        {% blocktrans with started=job.started_at|date:"j F Y, H:i" %}started {{ started }}{% endblocktrans %}{% if job.started_by %} {% trans "by" %} {{ job.started_by.get_full_name|default:job.started_by.get_username }}{% endif %}.
+    </p>
+    <progress class="w-w-full w-mb-2" data-admin-job-progress max="{{ progress.total|default:1 }}" value="{{ progress.done }}"></progress>
+    <p class="w-mb-4" role="status" aria-live="polite" data-admin-job-status>
+        {% if progress.total %}{{ progress.phase }}: {{ progress.done }} {% trans "of" %} {{ progress.total }} {{ progress.units }}{% else %}{{ progress.phase }}{% endif %}{% if progress.pages is not None %} ({% blocktrans with pages=progress.pages %}{{ pages }} pages fetched{% endblocktrans %}){% endif %}{% if progress.total %}.{% else %}…{% endif %}
+        {% if progress.paused %}{% trans "Paused: the page running it was closed." %}{% endif %}
+    </p>
+    <div class="w-flex w-gap-3 w-mb-4">
+        <form method="post" action="{% url 'govuk_admin_job_step' job.pk %}" data-admin-job-continue>
+            {% csrf_token %}
+            <button type="submit" class="button">{% if progress.paused %}{% trans "Continue" %}{% else %}{% trans "Run the next step" %}{% endif %}</button>
+        </form>
+        <form method="post" action="{% url 'govuk_admin_job_stop' job.pk %}">
+            {% csrf_token %}
+            <button type="submit" class="button button-secondary">{% trans "Stop" %}</button>
+        </form>
+    </div>
+    <p class="help">
+        {% trans "Each step does a few seconds of work. Keep this page open while it runs: if you close it, the job pauses until it is continued. What a job has done is kept if it is stopped." %}
+    </p>
+</div>
