@@ -21,7 +21,7 @@ from wagtail.models import Page
 
 from govuk.models import ContentEntryExternalPage, HarvestedSource
 
-from . import indexer
+from . import indexer, sources
 from .extract import eligible_pages
 from .fetch import FetchError, Robots
 from .sources import ROBOTS_REFUSAL, NoText, NotModified, SourceSkipped, read_source
@@ -66,13 +66,15 @@ def harvest_source(
     now = timezone.now()
     source.fetched_at = now
     source.http_status = None
+    # A copy read under older rules is read again, not checked.
+    conditional = not force and source.harvest_version == sources.HARVEST_VERSION
     try:
         text = read_source(
             url,
             fetcher=fetcher,
             robots=robots if robots is not None else Robots(fetcher),
-            etag="" if force else source.etag,
-            last_modified="" if force else source.last_modified,
+            etag=source.etag if conditional else "",
+            last_modified=source.last_modified if conditional else "",
         )
     except NotModified:
         source.status, source.reason = HarvestedSource.Status.OK, ""
@@ -88,6 +90,7 @@ def harvest_source(
             HarvestedSource.Status.SKIPPED if isinstance(exc, SourceSkipped) else HarvestedSource.Status.NO_TEXT
         )
         source.reason = str(exc)[:300]
+        source.harvest_version = sources.HARVEST_VERSION
         source.title = source.content_hash = source.etag = source.last_modified = ""
         source.sections, source.children = [], []
         source.source_updated_at = None
@@ -95,6 +98,7 @@ def harvest_source(
     else:
         source.status, source.reason = HarvestedSource.Status.OK, ""
         source.http_status = 200
+        source.harvest_version = sources.HARVEST_VERSION
         source.fetched_url = text.fetched_url[:500]
         source.title = text.title[:255]
         source.sections, source.children = text.sections, text.children

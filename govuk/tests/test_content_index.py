@@ -35,6 +35,7 @@ from govuk.content_index.sources import (
 )
 from govuk.mcp import tools
 from govuk.models import (
+    ContentEmbedding,
     ContentEntryExternalPage,
     ContentEntryPolicyPage,
     ContentEntryRequirementsPage,
@@ -790,6 +791,28 @@ class HarvestTests(TestCase):
         self.assertEqual((source.status, source.http_status), (HarvestedSource.Status.OK, 304))
         self.assertIn("Organisations must", source.markdown)
 
+    def test_a_copy_read_under_older_rules_is_read_again_in_full_once(self):
+        web = FakeWeb({API: lambda etag: Response(304, API, {}, b"") if etag == '"v1"' else api_response(guide(), etag='"v1"')})
+        harvest.harvest_source(SOURCE, fetcher=web)
+        HarvestedSource.objects.filter(url=SOURCE).update(harvest_version=0)
+        indexed_at = self._document().indexed_at
+        source = harvest.harvest_source(SOURCE, fetcher=web)
+        self.assertEqual(web.requests[-1], (API, ""))
+        self.assertEqual((source.http_status, source.harvest_version), (200, sources.HARVEST_VERSION))
+        # The same text: nothing to re-index.
+        self.assertEqual(self._document().indexed_at, indexed_at)
+        harvest.harvest_source(SOURCE, fetcher=web)
+        self.assertEqual(web.requests[-1], (API, '"v1"'))
+        with mock.patch.object(sources, "HARVEST_VERSION", sources.HARVEST_VERSION + 1):
+            harvest.harvest_source(SOURCE, fetcher=web)
+        self.assertEqual(web.requests[-1], (API, ""))
+
+    def test_a_refusal_leaves_the_copys_rules_as_they_were(self):
+        harvest.harvest_source(SOURCE, fetcher=FakeWeb({API: api_response(guide())}))
+        HarvestedSource.objects.filter(url=SOURCE).update(harvest_version=0)
+        refused = harvest.harvest_source(SOURCE, fetcher=FakeWeb({API: FetchError("The source answered 403.", status=403)}))
+        self.assertEqual(refused.harvest_version, 0)
+
     def test_a_refusal_or_failure_keeps_the_text_fetched_before(self):
         harvest.harvest_source(SOURCE, fetcher=FakeWeb({API: api_response(guide())}))
         refused = harvest.harvest_source(SOURCE, fetcher=FakeWeb({API: FetchError("The source answered 403.", status=403)}))
@@ -1082,3 +1105,21 @@ class HarvestCommandTests(TestCase):
         self.assertIn(f"ok       {SOURCE}: ", output)
         self.assertIn(f"blocked  {OTHER_SOURCE}: The source answered 403.", output)
         self.assertIn("1 ok, 0 failed, 1 blocked", output)
+        self.assertNotIn("Embeddings:", output)
+
+    @override_settings(CONTENT_INDEX_EMBEDDINGS="fake")
+    def test_it_embeds_the_new_text_unless_told_not_to(self):
+        from govuk.content_index import embeddings
+        from govuk.content_index.embeddings import FakeEmbedder
+
+        web = FakeWeb({API: api_response(guide(body=f"<h2>Keys</h2><p>{KEYS_TEXT}</p>"))})
+        with mock.patch.object(embeddings, "_fake", FakeEmbedder()), patched_web(web):
+            out = StringIO()
+            call_command("harvest_external_sources", "--url", SOURCE, "--no-embed", stdout=out)
+            self.assertNotIn("Embeddings:", out.getvalue())
+            chunk = IndexedChunk.objects.filter(text__contains="Rotate signing keys").get()
+            self.assertFalse(ContentEmbedding.objects.filter(text_hash=chunk.embedding_hash).exists())
+            out = StringIO()
+            call_command("harvest_external_sources", "--url", SOURCE, stdout=out)
+        self.assertIn("Embeddings: ", out.getvalue())
+        self.assertTrue(ContentEmbedding.objects.filter(text_hash=chunk.embedding_hash).exists())

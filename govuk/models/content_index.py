@@ -137,6 +137,8 @@ class HarvestedSource(models.Model):
     # [{url, title}]: the pages GOV.UK puts under this one, fetched in turn.
     children = models.JSONField(default=list, blank=True)
     content_hash = models.CharField(max_length=64, blank=True)
+    # The ``sources.HARVEST_VERSION`` it was read under; an older one is read again in full.
+    harvest_version = models.PositiveSmallIntegerField(default=0)
     # For conditional requests.
     etag = models.CharField(max_length=200, blank=True)
     last_modified = models.CharField(max_length=100, blank=True)

@@ -23,6 +23,9 @@ GOVUK_API = "https://www.gov.uk/api/content"
 # "Report (PDF)", "Report - PDF", "Report (HTML)": one document in two formats.
 _FORMAT_SUFFIX = re.compile(r"\s*(?:\(\s*(?:pdf|html)\s*\)|[-–]\s*(?:pdf|html))\s*$", re.IGNORECASE)
 # Less than this usually means the page is drawn by JavaScript.
+# Bump when a change alters what a page is read as (sections, children), so
+# pages that have not changed are read again instead of answering 304.
+HARVEST_VERSION = 1
 MIN_TEXT_CHARS = 200
 MAX_MARKDOWN_CHARS = 200_000
 # Pseudo-status for a robots.txt refusal.
