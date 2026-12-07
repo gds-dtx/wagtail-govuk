@@ -66,6 +66,7 @@ class SearchError(ValueError):
 class Section:
     heading_path: str
     url: str
+    page_title: str = ""  # an external entry's part: the page the section is on
 
 
 @dataclass
@@ -340,11 +341,15 @@ def _hit(entry: dict, terms: list[str]) -> SearchHit:
         url=address,
         score=entry["score"],
         snippet=_snippet(best.text, terms),
-        section=Section(best.heading_path, chunk_url(address, best)),
-        other_sections=[Section(chunk.heading_path, chunk_url(address, chunk)) for chunk in others],
+        section=_section(address, best),
+        other_sections=[_section(address, chunk) for chunk in others],
         section_ids=[best.pk, *(chunk.pk for chunk in others)],
         **how,
     )
+
+
+def _section(address: str, chunk) -> Section:
+    return Section(chunk.heading_path, chunk_url(address, chunk), chunk.page_title)
 
 
 def _postgres_sections(chunks, search_query: SearchQuery) -> list[tuple[IndexedChunk, float]]:

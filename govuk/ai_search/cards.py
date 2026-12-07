@@ -9,6 +9,7 @@ from wagtail.models import Page
 
 from govuk.catalogue import presentation
 from govuk.catalogue.colours import SITE_PAGE_COLOUR, colour_class
+from govuk.content_index.chunking import HEADING_SEPARATOR
 from govuk.content_index.extract import entry_for
 from govuk.models import IndexedDocument, entry_page_models
 
@@ -25,16 +26,25 @@ def _local(url: str) -> str:
     return parts.path + (f"#{parts.fragment}" if parts.fragment else "")
 
 
-def _elsewhere(hit) -> bool:
-    """Whether the best section is on another site: a page of an external entry's source."""
-    return hit.section is not None and urlsplit(hit.section.url).netloc not in ("", urlsplit(hit.url).netloc)
+def _elsewhere(hit, section) -> bool:
+    """Whether ``section`` is on another site: a page of an external entry's source."""
+    return section is not None and urlsplit(section.url).netloc not in ("", urlsplit(hit.url).netloc)
+
+
+def _part_line(section) -> dict:
+    """A section on a part's page as that page, when its link cannot go to the heading."""
+    path = section.heading_path.split(HEADING_SEPARATOR)
+    if "#" not in section.url and section.page_title in path:
+        path = path[: path.index(section.page_title) + 1]
+    return {"title": HEADING_SEPARATOR.join(path), "url": section.url}
 
 
 def _section_line(hit) -> dict | None:
     if hit.section is None or not hit.section.heading_path:
         return None
-    url = hit.section.url if _elsewhere(hit) else _local(hit.section.url)
-    return {"title": hit.section.heading_path, "url": url}
+    if _elsewhere(hit, hit.section):
+        return _part_line(hit.section)
+    return {"title": hit.section.heading_path, "url": _local(hit.section.url)}
 
 
 def _entry_card(entry, page, hit, request, vocab) -> dict:
@@ -43,9 +53,13 @@ def _entry_card(entry, page, hit, request, vocab) -> dict:
     card["applies_to"] = describe(scope.label if scope else "", getattr(entry, "owner_organisation", ""))
     if page is not entry:
         card["section"] = {"title": page.title, "url": page.get_url(request) or ""}
-    elif not card["external"] or _elsewhere(hit):
-        # An external entry's card links to its source, which lacks our sections, but not its parts' pages.
+    elif not card["external"]:
         card["section"] = _section_line(hit)
+    else:
+        # Its card links to its source, where our sections have no anchors; its parts' pages are worth a link.
+        part = next((s for s in (hit.section, *hit.other_sections) if _elsewhere(hit, s) and s.heading_path), None)
+        if part is not None:
+            card["section"] = _part_line(part)
     return card
 
 

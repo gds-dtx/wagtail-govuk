@@ -1,5 +1,6 @@
 """The content index: what it holds, how it is split, how it keeps current, and the external sources harvested into it."""
 
+import dataclasses
 import json
 import time
 from contextlib import contextmanager
@@ -24,7 +25,7 @@ from govuk.content_index.markdown import (
     html_text,
     rich_text_markdown,
 )
-from govuk.content_index.search import search_documents
+from govuk.content_index.search import Section, search_documents
 from govuk.content_index.sources import (
     MAX_MARKDOWN_CHARS,
     ROBOTS_REFUSAL,
@@ -966,11 +967,22 @@ class HarvestTreeTests(TestCase):
         self.assertEqual((len(pages), result.left), (3, 2))
         self.assertEqual([url for url, _ in web.requests if "/api/" in url], [API])
 
+    def test_a_card_whose_best_section_is_on_the_entrys_own_page_shows_its_part(self):
+        self.harvest(self.web())
+        hit = search_documents("rotate signing keys")[0]
+        own = Section("Overview", hit.url)
+        request = RequestFactory().get("/")
+        with_part = dataclasses.replace(hit, section=own, other_sections=[hit.section])
+        self.assertEqual(cards.cards_for([with_part], request)[0]["section"]["url"], DOC_ONE)
+        without = dataclasses.replace(hit, section=own, other_sections=[])
+        self.assertIsNone(cards.cards_for([without], request)[0].get("section"))
+
     def test_answers_link_to_the_document_they_quote(self):
         self.harvest(self.web())
         hit = search_documents("rotate signing keys")[0]
         card = cards.cards_for([hit], RequestFactory().get("/"))[0]
-        self.assertEqual(card["section"]["url"], DOC_ONE)
+        # The page's headings left off: its link goes to the page, not to them.
+        self.assertEqual(card["section"], {"title": "First document", "url": DOC_ONE})
 
         ticket = summary.read_ticket(summary.make_ticket("How often?", [card]))
         links = summary.links_for(summary._pages(ticket["c"]))
