@@ -58,7 +58,7 @@ def walk(start_pages, lookup) -> list[TreePage]:
 def stored_rows() -> dict:
     from govuk.models import HarvestedSource
 
-    return {row.url: row for row in HarvestedSource.objects.only("url", "title", "children")}
+    return {row.url: row for row in HarvestedSource.objects.only("url", "title", "children", "fetched_at")}
 
 
 def entry_tree(entry, rows: dict | None = None) -> list[TreePage]:

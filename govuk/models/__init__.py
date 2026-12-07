@@ -80,6 +80,7 @@ from .content_index import (
     HarvestedSource,
     IndexedChunk,
     IndexedDocument,
+    IndexJob,
 )
 from .cookies import AnalyticsSettings, CookieSettings
 from .feedback import Feedback, PageUsefulnessVote
@@ -198,6 +199,7 @@ __all__ = [
     "CustomiseSettings",
     "ContentEmbedding",
     "HarvestedSource",
+    "IndexJob",
     "IndexedChunk",
     "IndexedDocument",
     "SearchSettings",

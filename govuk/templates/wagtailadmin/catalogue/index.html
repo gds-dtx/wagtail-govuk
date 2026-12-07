@@ -1,0 +1,136 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load i18n static %}
+{% block main_content %}
+    <section aria-labelledby="content-index-jobs" class="w-mb-10">
+        <h2 id="content-index-jobs" class="w-h3 w-mb-2">{% trans "Jobs" %}</h2>
+        {% if running %}
+            <div data-index-job {% if autostart %}data-autostart{% endif %}>
+                <p class="w-mb-2">
+                    <strong>{{ job.get_kind_display }}</strong>,
+                    {% blocktrans with started=job.started_at|date:"j F Y, H:i" %}started {{ started }}{% endblocktrans %}{% if job.started_by %} {% trans "by" %} {{ job.started_by.get_full_name|default:job.started_by.get_username }}{% endif %}.
+                </p>
+                <progress class="w-w-full w-mb-2" data-index-progress max="{{ progress.total|default:1 }}" value="{{ progress.done }}"></progress>
+                <p class="w-mb-4" role="status" aria-live="polite" data-index-status>
+                    {{ progress.phase }}: {{ progress.done }} {% trans "of" %} {{ progress.total }} {{ progress.units }}{% if progress.pages is not None %} ({% blocktrans with pages=progress.pages %}{{ pages }} pages fetched{% endblocktrans %}){% endif %}.
+                    {% if progress.paused %}{% trans "Paused: the page running it was closed." %}{% endif %}
+                </p>
+                <div class="w-flex w-gap-3 w-mb-4">
+                    <form method="post" action="{% url 'govuk_content_index_step' job.pk %}" data-index-continue>
+                        {% csrf_token %}
+                        <button type="submit" class="button">{% if progress.paused %}{% trans "Continue" %}{% else %}{% trans "Run the next step" %}{% endif %}</button>
+                    </form>
+                    <form method="post" action="{% url 'govuk_content_index_stop' job.pk %}">
+                        {% csrf_token %}
+                        <button type="submit" class="button button-secondary">{% trans "Stop" %}</button>
+                    </form>
+                </div>
+                <p class="help">
+                    {% trans "Each step does a few seconds of work. Keep this page open while it runs: if you close it, the job pauses until someone continues it. What a job has done is kept if it is stopped." %}
+                </p>
+            </div>
+        {% else %}
+            {% if job %}
+                <p class="w-mb-4">
+                    {% blocktrans with kind=job.get_kind_display state=job.get_state_display|lower %}Last job: {{ kind }}, {{ state }}{% endblocktrans %}{% if job.finished_at %} {{ job.finished_at|date:"j F Y, H:i" }}{% endif %}. {{ job.message }}
+                </p>
+            {% endif %}
+            <div class="w-flex w-flex-col w-gap-4">
+                <form method="post" action="{% url 'govuk_content_index_start' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="kind" value="harvest">
+                    <p class="help w-mb-2">{% trans "Fetch every external entry's source, with the pages under it and its parts, re-index what changed, then embed new text. Only pages that say they have changed are fetched in full." %}</p>
+                    <label class="w-mb-2 w-block"><input type="checkbox" name="force" value="1"> {% trans "Fetch every page in full" %}</label>
+                    <button type="submit" class="button">{% trans "Harvest external sources" %}</button>
+                </form>
+                <form method="post" action="{% url 'govuk_content_index_start' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="kind" value="rebuild">
+                    <p class="help w-mb-2">{% trans "Re-index every page, role and skill (unchanged ones are skipped), then embed new text. Publishing keeps the index current; this catches what it cannot see." %}</p>
+                    <label class="w-mb-2 w-block"><input type="checkbox" name="force" value="1"> {% trans "Rewrite unchanged ones too" %}</label>
+                    <button type="submit" class="button">{% trans "Rebuild the index" %}</button>
+                </form>
+                <form method="post" action="{% url 'govuk_content_index_start' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="kind" value="embed">
+                    <p class="help w-mb-2">{% trans "Make vectors for text that has none, so search by meaning finds it." %}</p>
+                    <button type="submit" class="button">{% trans "Embed new text" %}</button>
+                </form>
+            </div>
+        {% endif %}
+        {% if job.failures %}
+            <details class="w-mt-4">
+                <summary>{% blocktrans count total=job.failures|length %}{{ total }} problem{% plural %}{{ total }} problems{% endblocktrans %}</summary>
+                <ul class="w-mt-2">{% for line in job.failures %}<li><code>{{ line }}</code></li>{% endfor %}</ul>
+            </details>
+        {% endif %}
+    </section>
+
+    <section aria-labelledby="content-index-documents" class="w-mb-10">
+        <h2 id="content-index-documents" class="w-h3 w-mb-2">{% trans "Documents" %}</h2>
+        <dl>
+            {% for kind in status.documents.kinds %}
+                <dt class="w-font-bold">{{ kind.label }}</dt><dd class="w-mb-2">{{ kind.count }}</dd>
+            {% empty %}
+                <dt class="w-font-bold">{% trans "Documents" %}</dt><dd class="w-mb-2">{% trans "None: rebuild the index." %}</dd>
+            {% endfor %}
+            <dt class="w-font-bold">{% trans "Sections" %}</dt><dd class="w-mb-2">{{ status.documents.chunks }}</dd>
+            <dt class="w-font-bold">{% trans "Out of date" %}</dt>
+            <dd class="w-mb-2">{{ status.documents.stale }}{% if status.documents.stale %}: {% trans "indexed by an older version of the site; rebuild to update them." %}{% endif %}</dd>
+            {% if status.documents.last_indexed %}<dt class="w-font-bold">{% trans "Last indexed" %}</dt><dd class="w-mb-2">{{ status.documents.last_indexed|date:"j F Y, H:i" }}</dd>{% endif %}
+        </dl>
+    </section>
+
+    <section aria-labelledby="content-index-embeddings" class="w-mb-10">
+        <h2 id="content-index-embeddings" class="w-h3 w-mb-2">{% trans "Embeddings" %}</h2>
+        <dl>
+            <dt class="w-font-bold">{% trans "Model" %}</dt><dd class="w-mb-2">{{ status.embeddings.label }}</dd>
+            {% if status.embeddings.on %}
+                <dt class="w-font-bold">{% trans "Waiting for a vector" %}</dt><dd class="w-mb-2">{{ status.embeddings.waiting }}{% if status.embeddings.waiting %}: {% trans "search by meaning cannot find these until they are embedded." %}{% endif %}</dd>
+                <dt class="w-font-bold">{% trans "Vectors" %}</dt><dd class="w-mb-2">{{ status.embeddings.vectors }}</dd>
+                <dt class="w-font-bold">{% trans "Today" %}</dt><dd class="w-mb-2">{% blocktrans with calls=status.embeddings.calls_today tokens=status.embeddings.tokens_today|floatformat:"0g" %}{{ calls }} calls, {{ tokens }} tokens{% endblocktrans %}</dd>
+            {% endif %}
+        </dl>
+    </section>
+
+    <section aria-labelledby="content-index-sources" class="w-mb-10">
+        <h2 id="content-index-sources" class="w-h3 w-mb-2">{% trans "External sources" %}</h2>
+        <dl>
+            <dt class="w-font-bold">{% trans "Pages held" %}</dt>
+            <dd class="w-mb-2">{{ status.sources.total }}{% for item in status.sources.statuses %}{% if forloop.first %}: {% else %}, {% endif %}{{ item.count }} {{ item.label|lower }}{% endfor %}</dd>
+            {% if status.sources.last_fetched %}<dt class="w-font-bold">{% trans "Last fetched" %}</dt><dd class="w-mb-2">{{ status.sources.last_fetched|date:"j F Y, H:i" }}</dd>{% endif %}
+        </dl>
+        {% if status.sources.failing %}
+            <h3 class="w-h4 w-mt-4 w-mb-2">{% blocktrans count total=status.sources.failing_total %}{{ total }} page could not be fetched{% plural %}{{ total }} pages could not be fetched{% endblocktrans %}</h3>
+            <ul>
+                {% for source in status.sources.failing %}
+                    <li><a href="{{ source.url }}">{{ source.title|default:source.url }}</a>: {{ source.get_status_display }}{% if source.reason %}, {{ source.reason }}{% endif %}{% if source.failures > 1 %} ({% blocktrans with count=source.failures %}{{ count }} times in a row{% endblocktrans %}){% endif %}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+    </section>
+
+    {% if status.jobs %}
+        <section aria-labelledby="content-index-recent">
+            <h2 id="content-index-recent" class="w-h3 w-mb-2">{% trans "Recent jobs" %}</h2>
+            <table class="listing">
+                <thead><tr><th scope="col">{% trans "Job" %}</th><th scope="col">{% trans "Started" %}</th><th scope="col">{% trans "By" %}</th><th scope="col">{% trans "State" %}</th><th scope="col">{% trans "Outcome" %}</th></tr></thead>
+                <tbody>
+                    {% for item in status.jobs %}
+                        <tr>
+                            <td>{{ item.get_kind_display }}</td>
+                            <td>{{ item.started_at|date:"j F Y, H:i" }}</td>
+                            <td>{% if item.started_by %}{{ item.started_by.get_full_name|default:item.started_by.get_username }}{% endif %}</td>
+                            <td>{{ item.get_state_display }}</td>
+                            <td>{% for key, value in item.counts.items %}{{ value }} {{ key }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if item.message %}. {{ item.message }}{% endif %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </section>
+    {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="{% static 'govuk/js/content-index-jobs.js' %}" defer></script>
+{% endblock %}

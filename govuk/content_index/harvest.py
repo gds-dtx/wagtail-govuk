@@ -133,21 +133,31 @@ def reindex_entries(entry_ids) -> None:
 
 
 class _Run:
-    """One harvest: each page fetched once, however many entries hold it."""
+    """One harvest: each page fetched once, however many entries hold it.
 
-    def __init__(self, *, fetcher=None, force=False, delay=0.0, deadline=None):
-        self.fetcher, self.force, self.delay, self.deadline = fetcher, force, delay, deadline
+    Past the ``deadline`` (checked after the first fetch, so a run always gets
+    somewhere) pages are read as stored. A page fetched at or after ``since``,
+    by an earlier step of the same job, is not fetched again.
+    """
+
+    def __init__(self, *, fetcher=None, force=False, delay=0.0, deadline=None, since=None):
+        self.fetcher, self.force, self.delay, self.deadline, self.since = fetcher, force, delay, deadline, since
         self.robots = Robots(fetcher)
         self.stored = stored_rows()
         self.fetched: dict[str, HarvestedSource | None] = {}
         self.changed: set[str] = set()
         self.result = HarvestResult()
+        self.requests = 0
         self._last_request: dict[str, float] = {}
 
     def page(self, url: str, *, force: bool = False):
         if url in self.fetched:
             return self.fetched[url]
-        if self.deadline is not None and time.monotonic() >= self.deadline:
+        stored = self.stored.get(url)
+        if self.since is not None and stored is not None and stored.fetched_at and stored.fetched_at >= self.since:
+            self.fetched[url] = stored
+            return stored
+        if self.deadline is not None and self.requests and time.monotonic() >= self.deadline:
             self.result.left += 1
             self.fetched[url] = self.stored.get(url)
             return self.fetched[url]
@@ -155,6 +165,7 @@ class _Run:
         wait = self._last_request.get(host, 0) + self.delay - time.monotonic()
         if wait > 0:
             time.sleep(wait)
+        self.requests += 1
         try:
             source = harvest_source(
                 url, fetcher=self.fetcher, robots=self.robots, force=self.force or force, reindex=False

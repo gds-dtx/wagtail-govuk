@@ -936,11 +936,12 @@ class HarvestTreeTests(TestCase):
         self.assertFalse(HarvestedSource.objects.filter(url=DOC_ONE).exists())
         self.assertFalse(self.chunks(url=DOC_ONE).exists())
 
-    def test_fetch_now_stops_at_its_deadline(self):
+    def test_fetch_now_stops_at_its_deadline_after_its_first_page(self):
         self.harvest(self.web())
         web = self.web()
         pages, result = harvest.harvest_entry(self.entry, fetcher=web, deadline=time.monotonic() - 1)
-        self.assertEqual((len(pages), result.left, web.requests), (3, 3, []))
+        self.assertEqual((len(pages), result.left), (3, 2))
+        self.assertEqual([url for url, _ in web.requests if "/api/" in url], [API])
 
     def test_answers_link_to_the_document_they_quote(self):
         self.harvest(self.web())

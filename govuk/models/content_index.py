@@ -3,6 +3,7 @@
 Holds only what a signed-out reader could already see. Read by MCP and AI search.
 """
 
+from django.conf import settings
 from django.db import models
 from django.db.models import Q
 from pgvector.django import VectorField
@@ -183,3 +184,48 @@ class ContentEmbedding(models.Model):
 
     def __str__(self) -> str:
         return f"{self.model} {self.text_hash[:12]}"
+
+
+class IndexJob(models.Model):
+    """A content index job started from the admin, run in steps its page sends one after another.
+
+    There is no task worker and a request may take 30 seconds, so each step does
+    a few seconds of work and the ``cursor`` holds what is left.
+    """
+
+    class Kind(models.TextChoices):
+        HARVEST = "harvest", "Harvest external sources"
+        REBUILD = "rebuild", "Rebuild the index"
+        EMBED = "embed", "Embed new text"
+
+    class State(models.TextChoices):
+        RUNNING = "running", "Running"
+        DONE = "done", "Done"
+        STOPPED = "stopped", "Stopped"
+
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    state = models.CharField(max_length=10, choices=State.choices, default=State.RUNNING)
+    phases = models.JSONField(default=list)
+    cursor = models.JSONField(default=dict)
+    options = models.JSONField(default=dict, blank=True)
+    counts = models.JSONField(default=dict, blank=True)
+    # The latest lines that were not "ok".
+    failures = models.JSONField(default=list, blank=True)
+    message = models.CharField(max_length=500, blank=True)
+    done = models.PositiveIntegerField(default=0)
+    total = models.PositiveIntegerField(default=0)
+    started_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    started_at = models.DateTimeField(auto_now_add=True)
+    stepped_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    # Held while a step runs, so two open pages never step the same job at once.
+    lease_until = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "content index job"
+        ordering = ["-started_at"]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()} ({self.get_state_display()})"
