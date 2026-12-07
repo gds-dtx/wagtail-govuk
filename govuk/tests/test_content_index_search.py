@@ -190,6 +190,15 @@ class HybridSearchTests(WithFakeModel):
         self.assertTrue(everything)
         self.assertEqual(kept, [])
 
+    def test_hits_leave_the_documents_markdown_unread(self):
+        # Each chunk row would carry its own copy; a harvested entry's runs to megabytes.
+        for mode in (KEYWORD, HYBRID):
+            with self.subTest(mode=mode):
+                hits = search("assistive testing", mode=mode).hits
+                self.assertTrue(hits)
+                for hit in hits:
+                    self.assertIn("markdown", hit.document.get_deferred_fields())
+
     def test_the_mcp_server_searches_by_meaning_too(self):
         results = tools.search(query="take money from the public").results
         self.assertEqual(results[0].title, "GOV.UK Pay")

@@ -171,14 +171,15 @@ def search(
         raise ValueError(f"mode must be one of {MODES}")
     query = clean_query(query, max_length)
     limit = max(1, min(int(limit), MAX_LIMIT))
-    documents = in_search_scope(IndexedDocument.objects.all())
+    # Not markdown: a harvested entry's runs to megabytes, and every chunk row would carry a copy.
+    documents = in_search_scope(IndexedDocument.objects.defer("markdown"))
     if origin:
         documents = documents.filter(origin=origin)
     if kind:
         documents = documents.filter(kind=kind)
     if type_label:
         documents = documents.filter(type_label__iexact=type_label.strip())
-    chunks = IndexedChunk.objects.filter(document__in=documents.values("pk"))
+    chunks = IndexedChunk.objects.filter(document__in=documents.values("pk")).defer("document__markdown")
     postgres = connections[documents.db].vendor == "postgresql"
     terms = _terms(query)
 
