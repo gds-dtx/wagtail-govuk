@@ -1,7 +1,9 @@
 """A document's Markdown, split into sections at its h2 and h3 headings.
 
 A part with ``anchors`` set counts heading ids as the catalogue's pages do, so
-a section's ``anchor`` matches the id on the page; other pages have none.
+a section's ``anchor`` matches the id on the page; other pages have none. A
+part with a ``path`` is another page's text (an external entry's part): its
+sections carry that page's ``url``, and its headings nest under the path.
 """
 
 import html
@@ -25,6 +27,9 @@ class Part:
     heading: str = ""
     anchor: str = ""
     anchors: bool = False
+    path: list[str] = field(default_factory=list)
+    url: str = ""
+    page_title: str = ""
 
 
 @dataclass
@@ -32,6 +37,8 @@ class Chunk:
     heading_path: str
     anchor: str
     text: str
+    url: str = ""
+    page_title: str = ""
 
 
 @dataclass
@@ -39,13 +46,17 @@ class _Section:
     path: list[str] = field(default_factory=list)
     anchor: str = ""
     lines: list[str] = field(default_factory=list)
+    url: str = ""
+    page_title: str = ""
 
 
 def parts_markdown(parts: list[Part]) -> str:
-    """The document as one Markdown text, each part's heading as an h2."""
+    """The document as one Markdown text, each part's heading (or path) as an h2."""
     out = []
     for part in parts:
-        if part.heading:
+        if part.path:
+            out.append("## " + HEADING_SEPARATOR.join(part.path))
+        elif part.heading:
             out.append(f"## {part.heading}")
         if part.markdown.strip():
             out.append(part.markdown.strip())
@@ -66,16 +77,24 @@ def _heading_text(markdown: str) -> tuple[str, str]:
 def chunk_parts(parts: list[Part], max_chars: int = MAX_CHUNK_CHARS) -> list[Chunk]:
     sections = [_Section()]
     open_headings: list[tuple[int, str]] = []
+    page = {"url": "", "page_title": ""}
 
     def start(level: int, text: str, anchor: str) -> None:
         while open_headings and open_headings[-1][0] >= level:
             open_headings.pop()
         open_headings.append((level, text))
-        sections.append(_Section(path=[heading for _, heading in open_headings], anchor=anchor))
+        sections.append(_Section(path=[heading for _, heading in open_headings], anchor=anchor, **page))
 
     for part in parts:
         anchors = _GithubAnchors() if part.anchors else None
-        if part.heading:
+        if part.path or part.heading:
+            page = {"url": part.url, "page_title": part.page_title}
+        if part.path:
+            # Below h2, so the page's own h2s and h3s nest under it.
+            open_headings[:] = [(1 - len(part.path) + n, title) for n, title in enumerate(part.path)]
+            sections.append(_Section(path=list(part.path), anchor=part.anchor, **page))
+        elif part.heading:
+            open_headings.clear()
             start(2, part.heading, part.anchor)
         elif sections[-1].lines:
             sections[-1].lines.append("")  # parts are paragraphs apart, as on the page
@@ -101,7 +120,15 @@ def chunk_parts(parts: list[Part], max_chars: int = MAX_CHUNK_CHARS) -> list[Chu
             continue
         heading_path = HEADING_SEPARATOR.join(section.path)
         for piece in _split(text, max_chars):
-            chunks.append(Chunk(heading_path=heading_path, anchor=section.anchor, text=piece))
+            chunks.append(
+                Chunk(
+                    heading_path=heading_path,
+                    anchor=section.anchor,
+                    text=piece,
+                    url=section.url,
+                    page_title=section.page_title,
+                )
+            )
     return chunks
 
 

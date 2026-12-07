@@ -33,7 +33,12 @@ from ..pages import (
     HeroStyleMixin,
 )
 from ..panels import base_content_panels, content_settings_panels, page_settings_panels
-from .blocks import CatalogueBodyBlock, PolicySectionBlock, ToolLinkBlock
+from .blocks import (
+    CatalogueBodyBlock,
+    PolicySectionBlock,
+    SourcePartBlock,
+    ToolLinkBlock,
+)
 from .vocabulary import CatalogueLayout
 
 ENTRY_PAGE_TYPES = [
@@ -370,7 +375,9 @@ class ContentEntryPage(CatalogueFlagMixin, Page):
         abstract = True
 
     @classmethod
-    def entry_panels(cls, *layout_panels, layout: str = "", type_help: str = "") -> list:
+    def entry_panels(
+        cls, *layout_panels, layout: str = "", type_help: str = "", source_panels: tuple = ()
+    ) -> list:
         """The entry's panels, with ``layout_panels`` for its content."""
         if not type_help:
             type_help = (
@@ -422,7 +429,8 @@ class ContentEntryPage(CatalogueFlagMixin, Page):
                 heading="Version and review",
             ),
             MultiFieldPanel(
-                [FieldPanel("source_name"), FieldPanel("source_url")], heading="Source"
+                [FieldPanel("source_name"), FieldPanel("source_url"), *source_panels],
+                heading="Source",
             ),
             FieldPanel("related_entries"),
         ]
@@ -574,13 +582,24 @@ class SourceTextPanel(Panel):
             return content_index_enabled() and super().is_shown()
 
         def get_context_data(self, parent_context=None):
+            from govuk.content_index.tree import entry_tree
+
             from ..content_index import HarvestedSource
 
             context = super().get_context_data(parent_context)
             page = self.instance
-            context["source"] = (
-                HarvestedSource.objects.filter(url=page.source_url).first() if page.source_url else None
-            )
+            tree = entry_tree(page) if page.source_url else []
+            rows = HarvestedSource.objects.in_bulk([item.url for item in tree], field_name="url")
+            context["source"] = rows.get(page.source_url)
+            if len(tree) > 1:
+                pages = [
+                    {"url": item.url, "title": item.path[-1] if item.path else "", "row": rows.get(item.url)}
+                    for item in tree[1:]
+                ]
+                # Those with no text first, where an editor would look.
+                pages.sort(key=lambda item: bool(item["row"] and item["row"].sections))
+                context["pages"] = pages
+                context["pages_held"] = sum(1 for item in pages if item["row"] and item["row"].sections)
             if page.pk and page.source_url:
                 context["fetch_url"] = reverse("govuk_catalogue_fetch_source", args=[page.pk])
             return context
@@ -589,8 +608,22 @@ class SourceTextPanel(Panel):
 class ContentEntryExternalPage(ContentEntryPage):
     """An entry published elsewhere: its card and URL go to the source."""
 
+    source_parts = StreamField(
+        [("part", SourcePartBlock())],
+        blank=True,
+        use_json_field=True,
+        verbose_name="Parts",
+        help_text=(
+            "Other pages whose text belongs to this entry, such as the points of a code of "
+            "practice. GOV.UK's attachments, collections and Service Manual guides are "
+            "found without listing them."
+        ),
+    )
+
     subpage_types = []
-    content_panels = ContentEntryPage.entry_panels(SourceTextPanel(heading="Source text"))
+    content_panels = ContentEntryPage.entry_panels(
+        SourceTextPanel(heading="Source text"), source_panels=(FieldPanel("source_parts"),)
+    )
 
     class Meta:
         verbose_name = "catalogue entry: external"

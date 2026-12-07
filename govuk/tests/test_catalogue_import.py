@@ -385,6 +385,25 @@ class ExportTests(CatalogueImportTestCase):
         self.assertEqual(_tree(other), _tree(self.page))
         self.assertEqual(_groups(other), _groups(self.page))
 
+    def test_an_external_entrys_parts_go_out_and_come_back(self):
+        one, two = "https://www.gov.uk/guidance/point-one", "https://www.gov.uk/guidance/point-two"
+        page = ContentEntryExternalPage.objects.get(slug="external-policy")
+        page.source_parts = [
+            {"type": "part", "value": {"url": one, "title": "1. Point one"}},
+            {"type": "part", "value": {"url": two, "title": ""}},
+        ]
+        page.save_revision().publish()
+        files = export_catalogue(self.page).files
+        entry = yaml.safe_load(files["entries/external-policy.yml"])
+        self.assertEqual(entry["source"]["parts"], [{"path": one, "title": "1. Point one"}, {"path": two}])
+        other = make_content_main_page(self.root, title="Other", slug="other")
+        import_catalogue(other, {name: text.encode() for name, text in files.items()})
+        imported = ContentEntryExternalPage.objects.child_of(other).get(slug="external-policy")
+        self.assertEqual(
+            [dict(block.value) for block in imported.source_parts],
+            [{"url": one, "title": "1. Point one"}, {"url": two, "title": ""}],
+        )
+
     def test_an_unpublished_entry_is_exported_as_a_draft(self):
         ContentEntryExternalPage.objects.get(slug="external-standard").unpublish()
         entry = yaml.safe_load(export_catalogue(self.page).files["entries/external-standard.yml"])
@@ -572,6 +591,24 @@ class EntryReadingTests(TestCase):
         catalogue = self._read("all", type="policy", source=external)
         self.assertIsNone(self._record(catalogue, "all"))
         self.assertTrue(any("entries/all.yml" in w and "every entry" in w for w in catalogue.warnings))
+
+    def test_an_external_sources_parts_are_read_and_bad_ones_left_out(self):
+        source = (
+            "\n  type: external\n  name: GOV.UK\n  path: https://www.gov.uk/odd\n  parts:"
+            "\n    - path: https://www.gov.uk/odd/one\n      title: 1. One"
+            "\n    - path: https://www.gov.uk/odd/two"
+            "\n    - path: http://www.gov.uk/odd/three"
+            "\n    - path: https://www.gov.uk/odd/one"
+        )
+        catalogue = self._read(type="policy", source=source)
+        record = self._record(catalogue)
+        self.assertEqual(
+            record.parts,
+            [{"path": "https://www.gov.uk/odd/one", "title": "1. One"}, {"path": "https://www.gov.uk/odd/two", "title": ""}],
+        )
+        self.assertNotIn("parts", record.source)
+        self.assertIn("entries/odd.yml: source part 3 needs an https:// path; left out", catalogue.warnings)
+        self.assertIn("entries/odd.yml: source part 4 repeats https://www.gov.uk/odd/one; left out", catalogue.warnings)
 
     def test_only_generic_and_only_with_a_page(self):
         external = "\n  type: external\n  name: GOV.UK\n  path: https://www.gov.uk/odd"

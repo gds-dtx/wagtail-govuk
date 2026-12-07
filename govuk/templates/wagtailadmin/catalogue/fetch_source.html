@@ -2,10 +2,10 @@
 {% load i18n %}
 {% block main_content %}
     <p class="w-mb-4">
-        {% blocktrans with url=page.source_url %}Fetch {{ url }} now and update the content index's copy of its text.{% endblocktrans %}
+        {% blocktrans with url=page.source_url %}Fetch {{ url }} now, with the pages under it and the entry's parts, and update the content index's copy of their text.{% endblocktrans %}
     </p>
     <p class="help w-mb-6">
-        {% trans "The site's robots.txt is respected. If the page cannot be fetched, the text last fetched is kept." %}
+        {% trans "The site's robots.txt is respected. If a page cannot be fetched, the text last fetched is kept. A source with many pages is fetched for up to 20 seconds; the scheduled fetch gets the rest." %}
     </p>
     <form method="post">
         {% csrf_token %}

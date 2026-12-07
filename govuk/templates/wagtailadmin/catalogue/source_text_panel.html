@@ -1,6 +1,6 @@
 {% load i18n %}
 <p class="help w-mb-4">
-    {% trans "The content index keeps a copy of the source page's text, so the site's MCP server can answer from it. It is fetched on a timer, so a new entry or a new source address has no text until the next run. Fetch now to get it straight away." %}
+    {% trans "The content index keeps a copy of the source page's text, and of the pages under it and the parts listed above, so the site's MCP server and AI search can answer from it and link to each page. It is fetched on a timer, so a new entry or a new source address has no text until the next run. Fetch now to get it straight away." %}
 </p>
 {% if source %}
     <dl class="w-mb-4">
@@ -11,12 +11,29 @@
         </dd>
         <dt class="w-font-bold">{% trans "Text held" %}</dt>
         <dd class="w-mb-2">
-            {% if source.markdown %}
-                {% blocktrans with count=source.markdown|length|floatformat:"0g" %}{{ count }} characters{% endblocktrans %}{% if source.title %}, from “{{ source.title }}”{% endif %}{% if source.succeeded_at %}, {% trans "checked" %} {{ source.succeeded_at|date:"j F Y" }}{% endif %}
+            {% if source.sections %}
+                {% blocktrans with count=source.characters|floatformat:"0g" %}{{ count }} characters{% endblocktrans %}{% if source.title %}, from “{{ source.title }}”{% endif %}{% if source.succeeded_at %}, {% trans "checked" %} {{ source.succeeded_at|date:"j F Y" }}{% endif %}
             {% else %}
                 {% trans "None" %}
             {% endif %}
         </dd>
+        {% if pages %}
+            <dt class="w-font-bold">{% trans "Other pages" %}</dt>
+            <dd class="w-mb-2">
+                {% blocktrans with held=pages_held count total=pages|length %}{{ held }} of {{ total }} page held{% plural %}{{ held }} of {{ total }} pages held{% endblocktrans %}
+                <details class="w-mt-2">
+                    <summary>{% trans "The pages" %}</summary>
+                    <ul class="w-mt-2">
+                        {% for item in pages %}
+                            <li>
+                                <a href="{{ item.url }}">{{ item.title|default:item.url }}</a>:
+                                {% if item.row %}{{ item.row.get_status_display }}{% if item.row.sections %}, {% blocktrans with count=item.row.characters|floatformat:"0g" %}{{ count }} characters{% endblocktrans %}{% elif item.row.reason %}, {{ item.row.reason }}{% endif %}{% else %}{% trans "Not fetched yet" %}{% endif %}
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </details>
+            </dd>
+        {% endif %}
     </dl>
 {% elif fetch_url %}
     <p class="w-mb-4">{% trans "Not fetched yet." %}</p>

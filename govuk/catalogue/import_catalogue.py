@@ -290,6 +290,11 @@ class _Importer:
         page.version = record.version
         if hasattr(page, "links"):
             page.links = [{"type": "link", "value": link} for link in record.links]
+        if hasattr(page, "source_parts"):
+            page.source_parts = [
+                {"type": "part", "value": {"url": part["path"], "title": part["title"]}}
+                for part in (record.parts if external else [])
+            ]
 
     def _content_files(self, record) -> tuple[dict, RepositoryRef | None]:
         """The entry's own files, and the repository they are served from (if any)."""

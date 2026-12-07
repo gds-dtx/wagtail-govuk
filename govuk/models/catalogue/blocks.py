@@ -86,6 +86,17 @@ class PolicySectionBlock(blocks.StructBlock):
         label = "Section"
 
 
+class SourcePartBlock(blocks.StructBlock):
+    url = blocks.URLBlock(label="Address")
+    title = blocks.CharBlock(
+        required=False, max_length=120, help_text="Leave blank for the page's own title."
+    )
+
+    class Meta:
+        icon = "doc-full"
+        label = "Part"
+
+
 class ToolLinkBlock(blocks.StructBlock):
     title = blocks.CharBlock(max_length=80)
     url = blocks.URLBlock()

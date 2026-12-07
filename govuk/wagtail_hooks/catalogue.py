@@ -3,6 +3,8 @@
 Each needs publish permission on its page (an export includes unpublished entries).
 """
 
+import time
+
 from django import forms
 from django.contrib import messages
 from django.http import Http404, HttpResponse, HttpResponseNotAllowed
@@ -25,6 +27,9 @@ from govuk.models import (
     ContentMainPage,
     HarvestedSource,
 )
+
+# Fetch now answers within a request; the timer fetches what it leaves.
+FETCH_NOW_SECONDS = 20
 
 
 class CatalogueImportForm(forms.Form):
@@ -142,15 +147,27 @@ def catalogue_fetch_source_view(request, page_id):
         raise Http404
     edit_url = reverse("wagtailadmin_pages:edit", args=[page.pk])
     if request.method == "POST":
-        from govuk.content_index.harvest import harvest_source
+        from govuk.content_index.harvest import harvest_entry
 
-        source = harvest_source(page.source_url, force=True)
-        if source.status == HarvestedSource.Status.OK:
-            messages.success(request, f"Fetched {page.source_url}: {len(source.markdown):,} characters.")
-        elif source.markdown:
+        tree, result = harvest_entry(page, deadline=time.monotonic() + FETCH_NOW_SECONDS)
+        rows = HarvestedSource.objects.in_bulk([item.url for item in tree], field_name="url")
+        source = rows.get(page.source_url)
+        characters = sum(row.characters for row in rows.values())
+        not_fetched = result.counts["failed"] + result.counts["blocked"] + result.counts["error"]
+        notes = []
+        if len(tree) > 1:
+            notes.append(f"{len(tree)} pages")
+        if not_fetched:
+            notes.append(f"{not_fetched} could not be fetched")
+        if result.left:
+            notes.append(f"{result.left} left for the next scheduled fetch")
+        detail = f" ({', '.join(notes)})" if notes else ""
+        if source is not None and source.status == HarvestedSource.Status.OK:
+            messages.success(request, f"Fetched {page.source_url}: {characters:,} characters{detail}.")
+        elif source is not None and source.sections:
             messages.warning(request, f"{source.reason} The text fetched before is kept.")
         else:
-            messages.error(request, source.reason or "The page could not be fetched.")
+            messages.error(request, (source.reason if source else "") or "The page could not be fetched.")
         return redirect(edit_url)
     if request.method != "GET":
         return HttpResponseNotAllowed(["GET", "POST"])

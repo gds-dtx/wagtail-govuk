@@ -35,7 +35,7 @@ from .extract import (
 logger = logging.getLogger(__name__)
 
 # Bump when extraction or chunking changes, or rebuilds skip unchanged sources.
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 
 CREATED = "created"
 UPDATED = "updated"
@@ -100,6 +100,8 @@ def _store(source: dict, data, *, force: bool) -> str:
             position=position,
             heading_path=chunk.heading_path[:500],
             anchor=chunk.anchor[:200],
+            url=chunk.url[:500],
+            page_title=chunk.page_title[:255],
             text=chunk.text,
             embedding_hash=text_hash(section_text(title, type_label, chunk.heading_path[:500], chunk.text)),
         )

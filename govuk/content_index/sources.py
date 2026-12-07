@@ -1,11 +1,15 @@
 """A source page's text as Markdown: GOV.UK via its Content API, GitHub's README, else ``<main>``.
 
+From GOV.UK, also the pages it puts under the page (HTML attachments, a
+collection's documents, the Service Manual's topics and guides), for
+``harvest`` to fetch in turn.
+
 Not the rich text converter, which expects Wagtail's flat tag set, not arbitrary HTML.
 """
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urljoin, urlsplit
 
@@ -14,7 +18,10 @@ from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 from .fetch import HTML_ACCEPT, FetchError, Response, fetch
 
 GOVUK_HOST = "www.gov.uk"
+GOVUK_ROOT = "https://www.gov.uk"
 GOVUK_API = "https://www.gov.uk/api/content"
+# "Report (PDF)", "Report - PDF", "Report (HTML)": one document in two formats.
+_FORMAT_SUFFIX = re.compile(r"\s*(?:\(\s*(?:pdf|html)\s*\)|[-–]\s*(?:pdf|html))\s*$", re.IGNORECASE)
 # Less than this usually means the page is drawn by JavaScript.
 MIN_TEXT_CHARS = 200
 MAX_MARKDOWN_CHARS = 200_000
@@ -53,12 +60,29 @@ class NotModified(Exception):
 
 @dataclass
 class SourceText:
+    """``sections`` are ``{url, title, markdown}``: a page's own text has no title, a guide's parts do.
+
+    ``children`` are ``{url, title}``: pages GOV.UK puts under this one, to be fetched in turn.
+    """
+
     title: str
-    markdown: str
+    sections: list[dict]
     fetched_url: str
+    children: list[dict] = field(default_factory=list)
     etag: str = ""
     last_modified: str = ""
     updated_at: datetime | None = None
+
+    @property
+    def markdown(self) -> str:
+        return sections_markdown(self.sections)
+
+
+def sections_markdown(sections: list[dict]) -> str:
+    return "\n\n".join(
+        "\n\n".join(item for item in (f"## {section['title']}" if section.get("title") else "", section["markdown"]) if item)
+        for section in sections
+    )
 
 
 def read_source(url: str, *, fetcher=None, robots=None, etag: str = "", last_modified: str = "") -> SourceText:
@@ -85,8 +109,9 @@ def read_source(url: str, *, fetcher=None, robots=None, etag: str = "", last_mod
         text = _html_page(response, readme=host == "github.com")
     text.etag = response.headers.get("etag", "")
     text.last_modified = response.headers.get("last-modified", "")
-    if len(text.markdown) > MAX_MARKDOWN_CHARS:
-        text.markdown = text.markdown[:MAX_MARKDOWN_CHARS].rsplit("\n", 1)[0].rstrip()
+    for section in text.sections:
+        if len(section["markdown"]) > MAX_MARKDOWN_CHARS:
+            section["markdown"] = section["markdown"][:MAX_MARKDOWN_CHARS].rsplit("\n", 1)[0].rstrip()
     return text
 
 
@@ -101,44 +126,89 @@ def _govuk_content(response: Response, url: str) -> SourceText:
         raise FetchError("GOV.UK's Content API did not answer with JSON.") from exc
     details = data.get("details") or {}
     links = data.get("links") or {}
-    sections = []
+    own = []
     body = _govuk_html(details.get("body"))
     if body:
-        sections.append(html_markdown(body, "https://www.gov.uk")[1])
-    for part in details.get("parts") or []:
-        part_body = _govuk_html(part.get("body"))
-        heading = (part.get("title") or "").strip()
-        text = html_markdown(part_body, "https://www.gov.uk")[1] if part_body else ""
-        sections.append("\n\n".join(item for item in (f"## {heading}" if heading else "", text) if item))
+        own.append(html_markdown(body, GOVUK_ROOT)[1])
     for collection in details.get("collections") or []:
-        # e.g. the Service Toolkit.
+        # e.g. the Service Toolkit: links to other sites, not followed.
         head = [f"## {collection['title']}"] if collection.get("title") else []
         if collection.get("description"):
             head.append(collection["description"])
         links_list = "\n".join(_govuk_link(link, link.get("url", "")) for link in collection.get("links") or [])
-        sections.append("\n\n".join(head + ([links_list] if links_list else [])))
-    attachments = details.get("attachments") or []
-    if attachments:
-        lines = [_govuk_link(item, item.get("url", "")) for item in attachments if item.get("title")]
-        sections.append("## Documents\n\n" + "\n".join(lines))
-    children = links.get("children") or []
-    if children and not body:
-        # The API's order is not the page's (e.g. the Service Standard's points), so sort by title.
-        children = sorted((child for child in children if child.get("title")), key=_natural_title)
-        lines = [_govuk_link(child, child.get("base_path", "")) for child in children]
-        sections.append("## Pages\n\n" + "\n".join(lines))
-    markdown = "\n\n".join(section for section in sections if section.strip())
+        own.append("\n\n".join(head + ([links_list] if links_list else [])))
+    attachments = [item for item in details.get("attachments") or [] if item.get("title")]
+    html_attachments = [item for item in attachments if item.get("attachment_type") == "html" and item.get("url")]
+    in_html = {_document_key(item["title"]) for item in html_attachments}
+    # Files, such as PDFs, are not read: list those with no HTML copy.
+    files = [item for item in attachments if item not in html_attachments and _document_key(item["title"]) not in in_html]
+    if files:
+        own.append("## Documents\n\n" + "\n".join(_govuk_link(item, item.get("url", "")) for item in files))
+
+    markdown = "\n\n".join(item for item in own if item.strip())
+    sections = [{"url": url, "title": "", "markdown": markdown}] if markdown else []
+    for number, part in enumerate(details.get("parts") or []):
+        # A guide's first part is served at the guide's own address.
+        part_body = _govuk_html(part.get("body"))
+        heading = (part.get("title") or "").strip()
+        text = html_markdown(part_body, GOVUK_ROOT)[1] if part_body else ""
+        slug = (part.get("slug") or "").strip("/")
+        if heading or text:
+            part_url = f"{url.rstrip('/')}/{slug}" if number and slug else url
+            sections.append({"url": part_url, "title": heading, "markdown": text})
+
+    children = [
+        {"url": urljoin(GOVUK_ROOT, item["url"]), "title": _without_format(item["title"])}
+        for item in html_attachments
+    ]
+    # A collection's documents and a Service Manual topic's guides, in their groups' order.
+    children += _govuk_children(links.get("documents"), _group_ids(details.get("collection_groups"), "documents"))
+    children += _govuk_children(links.get("linked_items"), _group_ids(details.get("groups"), "content_ids"))
+    # The API's order is not the page's (e.g. the Service Standard's points), so sort by title.
+    children += sorted(_govuk_children(links.get("children")), key=_natural_title)
+    unique, seen = [], {url}
+    for child in children:
+        if child["url"] not in seen:
+            seen.add(child["url"])
+            unique.append(child)
+    children = unique
+
     description = (data.get("description") or "").strip()
-    if description and len(markdown) < MIN_TEXT_CHARS:
-        markdown = "\n\n".join(item for item in (description, markdown) if item)
-    if len(markdown) < MIN_TEXT_CHARS:
+    if description and sum(len(section["markdown"]) for section in sections) < MIN_TEXT_CHARS:
+        if sections and not sections[0]["title"]:
+            sections[0]["markdown"] = f"{description}\n\n{sections[0]['markdown']}"
+        else:
+            sections.insert(0, {"url": url, "title": "", "markdown": description})
+    if not children and sum(len(section["markdown"]) for section in sections) < MIN_TEXT_CHARS:
         raise NoText("GOV.UK holds no text for this page.")
     return SourceText(
         title=(data.get("title") or "").strip(),
-        markdown=markdown,
+        sections=sections,
         fetched_url=url,
+        children=children,
         updated_at=_iso_datetime(data.get("public_updated_at")),
     )
+
+
+def _group_ids(groups, key: str) -> list[str]:
+    return [content_id for group in groups or [] for content_id in group.get(key) or []]
+
+
+def _govuk_children(items, order=()) -> list[dict]:
+    """Linked pages as ``{url, title}``, those named in ``order`` first and in that order."""
+    position = {content_id: number for number, content_id in enumerate(order)}
+    items = [item for item in items or [] if item.get("base_path") and (item.get("title") or "").strip()]
+    items.sort(key=lambda item: position.get(item.get("content_id"), len(position)))
+    return [{"url": urljoin(GOVUK_ROOT, item["base_path"]), "title": item["title"].strip()} for item in items]
+
+
+def _without_format(title: str) -> str:
+    return re.sub(r"\s+", " ", _FORMAT_SUFFIX.sub("", title)).strip()
+
+
+def _document_key(title: str) -> str:
+    """The same for a document's HTML and PDF copies."""
+    return _without_format(title).casefold()
 
 
 def _natural_title(item: dict) -> list:
@@ -190,7 +260,11 @@ def _html_page(response: Response, *, readme: bool = False) -> SourceText:
     title, markdown = html_markdown(node, response.url)
     if len(markdown) < MIN_TEXT_CHARS:
         raise NoText("The page has almost no text. It may be drawn by JavaScript.")
-    return SourceText(title=title or page_title, markdown=markdown, fetched_url=response.url)
+    return SourceText(
+        title=title or page_title,
+        sections=[{"url": response.url, "title": "", "markdown": markdown}],
+        fetched_url=response.url,
+    )
 
 
 def html_markdown(html, base_url: str) -> tuple[str, str]:

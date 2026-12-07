@@ -89,7 +89,11 @@ def _path(document) -> str:
 
 
 def _pages(cards: list[dict]) -> list[dict]:
-    """Each card with its matched sections' text; sections from other pages become parts."""
+    """Each card with its matched sections' text.
+
+    Sections from other pages become parts, each with its own marker: the
+    card's sub pages, and the pages of an external entry's source.
+    """
     wanted = [section for card in cards for section in card.get("s", [])]
     chunks = {chunk.pk: chunk for chunk in IndexedChunk.objects.filter(pk__in=wanted).select_related("document")}
     pages = []
@@ -101,15 +105,19 @@ def _pages(cards: list[dict]) -> list[dict]:
             if chunk is None:  # unpublished, or rebuilt, since the search
                 continue
             document = chunk.document
-            if document.title == card["t"]:
+            if document.title == card["t"] and not chunk.url:
                 own.append({"heading": chunk.heading_path or document.title, "text": chunk.text})
                 continue
-            part = parts.get(document.pk)
+            if chunk.url:
+                part_key, title, url = ("page", chunk.url), chunk.page_title or document.title, chunk.url
+            else:
+                part_key, title, url = ("document", document.pk), document.title, _path(document)
+            part = parts.get(part_key)
             if part is None:
-                part = parts[document.pk] = {
+                part = parts[part_key] = {
                     "key": f"{key}.{len(parts) + 1}",
-                    "title": document.title,
-                    "url": _path(document),
+                    "title": title,
+                    "url": url,
                     "sections": [],
                 }
             part["sections"].append({"heading": chunk.heading_path or document.title, "text": chunk.text})

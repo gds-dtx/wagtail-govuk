@@ -111,6 +111,11 @@ def section_url(document_address: str, anchor: str) -> str:
     return f"{document_address}#{anchor}" if anchor else document_address
 
 
+def chunk_url(document_address: str, chunk) -> str:
+    """An external entry's section links to the page it came from, where it has one."""
+    return section_url(chunk.url or document_address, chunk.anchor)
+
+
 def clean_query(query, max_length: int = MAX_QUERY_LENGTH) -> str:
     cleaned = re.sub(r"\s+", " ", str(query or "")).strip()
     if not cleaned:
@@ -334,10 +339,8 @@ def _hit(entry: dict, terms: list[str]) -> SearchHit:
         url=address,
         score=entry["score"],
         snippet=_snippet(best.text, terms),
-        section=Section(best.heading_path, section_url(address, best.anchor)),
-        other_sections=[
-            Section(chunk.heading_path, section_url(address, chunk.anchor)) for chunk in others
-        ],
+        section=Section(best.heading_path, chunk_url(address, best)),
+        other_sections=[Section(chunk.heading_path, chunk_url(address, chunk)) for chunk in others],
         section_ids=[best.pk, *(chunk.pk for chunk in others)],
         **how,
     )
@@ -520,10 +523,12 @@ def find_document(url) -> tuple[IndexedDocument, str] | None:
         host = (parts.hostname or "").lower()
         sites = [site for site in Site.objects.all() if site.hostname.lower() == host]
         if not sites:
+            addresses = {raw, raw.rstrip("/"), raw.rstrip("/") + "/"}
+            external = documents.filter(origin=IndexedDocument.Origin.EXTERNAL)
+            # Else a part of an entry's source.
             document = (
-                documents.filter(origin=IndexedDocument.Origin.EXTERNAL)
-                .filter(Q(source_url=raw) | Q(source_url=raw.rstrip("/")) | Q(source_url=raw.rstrip("/") + "/"))
-                .first()
+                external.filter(source_url__in=addresses).first()
+                or external.filter(chunks__url__in=addresses).distinct().first()
             )
             return (document, "") if document else None
         documents = documents.filter(site__in=sites)
