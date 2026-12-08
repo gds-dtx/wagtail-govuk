@@ -653,6 +653,9 @@ class ContentEntryExternalPage(ContentEntryPage):
 class ContentEntrySubPage(CatalogueFlagMixin, Page):
     body = StreamField(CatalogueBodyBlock(), blank=True, use_json_field=True)
 
+    # The repo file it was made from: a sync matches the page by it, wherever the file moves.
+    source_path = models.CharField(max_length=500, blank=True, editable=False)
+
     subpage_types = []
     settings_panels = page_settings_panels()
 

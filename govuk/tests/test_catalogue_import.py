@@ -141,6 +141,11 @@ class ImportTests(CatalogueImportTestCase):
         self.assertTrue(any("broken-entry" in w for w in result.warnings))
         self.assertFalse(Page.objects.filter(slug="a-draft").exists())
 
+    def test_each_page_within_an_entry_records_its_file(self):
+        import_fixture(self.page)
+        self.assertEqual(ContentRequirementPage.objects.get(slug="first-point").source_path, "first-point.md")
+        self.assertTrue(all(page.source_path for page in ContentGuidePage.objects.all()))
+
     def test_each_entry_is_in_the_groups_it_names(self):
         import_fixture(self.page)
         self.assertEqual(
@@ -593,6 +598,17 @@ class EntryReadingTests(TestCase):
         )
         catalogue = read_catalogue(files)
         self.assertEqual(self._record(catalogue, "external-standard").groups, ["rules"])
+
+    def test_drafts_are_read_only_when_asked_for(self):
+        self.assertIsNone(self._record(read_catalogue(catalogue_files()), "a-draft"))
+        draft = self._record(read_catalogue(catalogue_files(), include_drafts=True), "a-draft")
+        self.assertEqual(draft.status, "draft")
+
+    def test_the_ids_of_entries_that_cannot_be_read_are_kept(self):
+        catalogue = read_catalogue(catalogue_files())
+        self.assertEqual(catalogue.unreadable, {"broken-entry"})
+        # A draft is left out on purpose, not unread.
+        self.assertNotIn("a-draft", catalogue.unreadable)
 
     def test_the_all_pages_address_is_not_an_entrys(self):
         external = "\n  type: external\n  name: GOV.UK\n  path: https://www.gov.uk/all"

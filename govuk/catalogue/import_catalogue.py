@@ -427,10 +427,16 @@ class _Importer:
         taken.add(slug)
         page = self._existing(model, parent, slug)
         if page is None:
-            page = self._add_child(parent, model(title=document.title, slug=slug))
+            page = self._add_child(
+                parent, model(title=document.title, slug=slug, source_path=document.source_path)
+            )
             page._created_now = True
         else:
             page._created_now = False
+            if page.source_path != document.source_path:
+                # On the row, not in a revision: a draft's would otherwise stay stale.
+                model.objects.filter(pk=page.pk).update(source_path=document.source_path)
+                page.source_path = document.source_path
         return page
 
     def _entry_body(self, entry, layout, index, convert):

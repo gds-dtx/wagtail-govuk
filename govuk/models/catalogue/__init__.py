@@ -31,6 +31,7 @@ from .pages import (
     without_catalogue_pages,
     without_withdrawn_entries,
 )
+from .sync import CatalogueSync
 from .vocabulary import (
     CatalogueLayout,
     CatalogueProfession,
@@ -44,6 +45,7 @@ __all__ = [
     "CatalogueLayout",
     "CatalogueProfession",
     "CatalogueScope",
+    "CatalogueSync",
     "CatalogueType",
     "CodeBlock",
     "ContentEntryExternalPage",
