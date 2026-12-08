@@ -16,7 +16,7 @@ dependencies = [
   "wagtail==8.1.0",
   "gunicorn==27.0.1",
   "whitenoise==6.12.0",
-  "django-allauth[socialaccount,openid]==65.23.0",
+  "django-allauth[socialaccount,openid]==65.23.1",
   "djangorestframework==3.18.3",
   # OIDC ID tokens; [crypto] for the RS256 signature check.
   "pyjwt[crypto]==2.15.1",
@@ -34,7 +34,7 @@ dependencies = [
   "mcp==2.3.0",
   "uvicorn==0.55.0",
   # AI search: Claude on Bedrock; [bedrock] brings boto3 for SigV4 signing.
-  "anthropic[bedrock]==2.14.0",
+  "anthropic[bedrock]==2.17.0",
   "PyYAML==6.0.4",
 ]
 
