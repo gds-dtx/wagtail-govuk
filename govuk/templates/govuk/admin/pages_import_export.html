@@ -1,5 +1,5 @@
 {% extends "wagtailadmin/generic/base.html" %}
-{% load i18n %}
+{% load i18n static %}
 {% block main_content %}
     <form method="get" class="w-mb-8">
         <label class="w-block w-mb-1" for="import-export-site-id">{% trans "Site" %}</label>
@@ -138,6 +138,22 @@
     </section>
     <section>
         <h2 class="w-h3 w-mb-2">{% trans "Import" %}</h2>
+        {% if running %}
+            {% include "wagtailadmin/jobs/progress.html" %}
+        {% else %}
+            {% if import_result %}
+                <div class="w-mb-6">
+                    <h3 class="w-h4 w-mb-2">{% trans "Last import" %}</h3>
+                    <p class="w-mb-2">{% if job.state == "stopped" %}{{ job.message }} {% endif %}{% blocktrans with processed=import_result.processed created=import_result.created updated=import_result.updated skipped=import_result.skipped %}Processed {{ processed }}, created {{ created }}, updated {{ updated }}, skipped {{ skipped }}.{% endblocktrans %}{% if import_result.drafted %} {% blocktrans with drafted=import_result.drafted %}{{ drafted }} left as drafts for a publisher to review.{% endblocktrans %}{% endif %}{% if job.finished_at %} {{ job.finished_at|date:"j F Y, H:i" }}{% endif %}{% if job.started_by %}, {{ job.started_by.get_full_name|default:job.started_by.get_username }}{% endif %}.</p>
+                    {% if import_result.notes %}<p class="w-mb-2">{{ import_result.notes|join:" " }}</p>{% endif %}
+                    {% if import_result.errors %}
+                        <details>
+                            <summary>{% blocktrans count total=import_result.errors|length %}{{ total }} item skipped{% plural %}{{ total }} items skipped{% endblocktrans %}</summary>
+                            <ul class="w-mt-2">{% for error in import_result.errors %}<li>{{ error }}</li>{% endfor %}</ul>
+                        </details>
+                    {% endif %}
+                </div>
+            {% endif %}
         <p class="help w-mb-4">
             {% if skills_feature_enabled %}
                 {% trans "Upload a JSON file created by this export tool. Existing pages, skills and roles with the same slug are overridden, as is any capability framework wording the file carries." %}
@@ -162,5 +178,11 @@
                 <button class="button button-secondary" type="submit">{% trans "Import JSON" %}</button>
             </div>
         </form>
+        {% endif %}
     </section>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="{% static 'govuk/js/admin-jobs.js' %}" defer></script>
 {% endblock %}

@@ -1,6 +1,8 @@
 """The content index: what it holds, how it is split, how it keeps current, and the external sources harvested into it."""
 
+import dataclasses
 import json
+import time
 from contextlib import contextmanager
 from io import StringIO
 from unittest import mock
@@ -8,12 +10,13 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.management import CommandError, call_command
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from wagtail.models import Page, PageViewRestriction, Site
 
+from govuk.ai_search import cards, summary
 from govuk.catalogue.presentation import render_blocks
-from govuk.content_index import fetch as fetch_module, harvest, indexer, sources
+from govuk.content_index import fetch as fetch_module, harvest, indexer, sources, tree
 from govuk.content_index.chunking import Part, chunk_parts, parts_markdown
 from govuk.content_index.fetch import FetchError, Response, Robots, fetch
 from govuk.content_index.markdown import (
@@ -22,7 +25,7 @@ from govuk.content_index.markdown import (
     html_text,
     rich_text_markdown,
 )
-from govuk.content_index.search import search_documents
+from govuk.content_index.search import Section, search_documents
 from govuk.content_index.sources import (
     MAX_MARKDOWN_CHARS,
     ROBOTS_REFUSAL,
@@ -33,6 +36,7 @@ from govuk.content_index.sources import (
 )
 from govuk.mcp import tools
 from govuk.models import (
+    ContentEmbedding,
     ContentEntryExternalPage,
     ContentEntryPolicyPage,
     ContentEntryRequirementsPage,
@@ -89,6 +93,27 @@ class ChunkingTests(SimpleTestCase):
         self.assertEqual(chunks[0].heading_path, "1. Policy statement")
         self.assertEqual(chunks[0].anchor, "policy-statement")
         self.assertEqual(parts_markdown([Part("Text.", heading="1. Policy statement")]), "## 1. Policy statement\n\nText.\n")
+
+    def test_another_pages_part_nests_its_headings_under_its_path_and_keeps_its_address(self):
+        url = "https://www.gov.uk/service-manual/agile-delivery/planning-agile"
+        chunks = chunk_parts(
+            [
+                Part("The entry."),
+                Part("Lead.\n\n## Plans\n\nMake one.\n\n### Meetings\n\nHold them.", path=["Agile", "Planning"], url=url, page_title="Planning"),
+                Part("Back home.", heading="Contact"),
+            ]
+        )
+        self.assertEqual(
+            [(chunk.heading_path, chunk.url, chunk.page_title) for chunk in chunks],
+            [
+                ("", "", ""),
+                ("Agile › Planning", url, "Planning"),
+                ("Agile › Planning › Plans", url, "Planning"),
+                ("Agile › Planning › Plans › Meetings", url, "Planning"),
+                ("Contact", "", ""),
+            ],
+        )
+        self.assertEqual(parts_markdown([Part("Lead.", path=["Agile", "Planning"])]), "## Agile › Planning\n\nLead.\n")
 
     def test_a_long_section_is_split_between_paragraphs(self):
         paragraphs = [f"Paragraph {n} " + " ".join(["word"] * 60) for n in range(10)]
@@ -589,29 +614,64 @@ class ReadSourceTests(SimpleTestCase):
         self.assertEqual(text.updated_at.isoformat(), "2026-03-01T09:00:00+00:00")
         self.assertEqual(text.fetched_url, SOURCE)
 
-    def test_a_guides_parts_come_under_their_titles(self):
+    def test_a_guides_parts_come_under_their_titles_each_at_its_address(self):
         data = guide(body="")
         data["details"]["parts"] = [
-            {"title": "Overview", "body": f"<p>{LONG_TEXT}</p>"},
-            {"title": "Eligibility", "body": "<p>Who can apply.</p>"},
+            {"title": "Overview", "slug": "overview", "body": f"<p>{LONG_TEXT}</p>"},
+            {"title": "Eligibility", "slug": "eligibility", "body": "<p>Who can apply.</p>"},
         ]
-        markdown = read_source(SOURCE, fetcher=FakeWeb({API: api_response(data)})).markdown
-        self.assertIn("## Overview\n\nOrganisations must", markdown)
-        self.assertIn("## Eligibility\n\nWho can apply.", markdown)
-
-    def test_an_index_page_is_its_pages_in_order(self):
-        children = [
-            {"title": f"{n}. Point {n}", "base_path": f"/point-{n}", "description": "The point. " * 3}
-            for n in (10, 2, 1)
-        ]
-        data = guide(body="", links={"children": children})
-        markdown = read_source(SOURCE, fetcher=FakeWeb({API: api_response(data)})).markdown
-        self.assertIn(
-            "## Pages\n\n- [1. Point 1](https://www.gov.uk/point-1): The point. The point. The point.\n"
-            "- [2. Point 2](https://www.gov.uk/point-2)",
-            markdown,
+        text = read_source(SOURCE, fetcher=FakeWeb({API: api_response(data)}))
+        self.assertIn("## Overview\n\nOrganisations must", text.markdown)
+        self.assertIn("## Eligibility\n\nWho can apply.", text.markdown)
+        self.assertEqual(
+            [(section["url"], section["title"]) for section in text.sections],
+            [(SOURCE, "Overview"), (f"{SOURCE}/eligibility", "Eligibility")],
         )
-        self.assertLess(markdown.index("2. Point 2"), markdown.index("10. Point 10"))
+
+    def test_an_index_pages_pages_are_its_children_in_order(self):
+        children = [{"title": f"{n}. Point {n}", "base_path": f"/point-{n}"} for n in (10, 2, 1)]
+        data = guide(body="", links={"children": children})
+        text = read_source(SOURCE, fetcher=FakeWeb({API: api_response(data)}))
+        self.assertEqual(
+            [child["url"] for child in text.children],
+            [f"https://www.gov.uk/point-{n}" for n in (1, 2, 10)],
+        )
+        self.assertNotIn("Point 1", text.markdown)
+
+    def test_a_publications_html_documents_are_its_children_and_their_pdfs_are_dropped(self):
+        data = guide(body=f"<p>{LONG_TEXT}</p>")
+        data["details"]["attachments"] = [
+            {"title": "The report (HTML)", "attachment_type": "html", "url": "/guidance/external-policy/the-report"},
+            {"title": "The report (PDF)", "attachment_type": "file", "url": "https://assets.example/report.pdf"},
+            {"title": "The  annex", "attachment_type": "html", "url": "/guidance/external-policy/annex"},
+            {"title": "The annex - PDF", "attachment_type": "file", "url": "https://assets.example/annex.pdf"},
+            {"title": "Data tables", "attachment_type": "file", "url": "https://assets.example/data.ods"},
+        ]
+        text = read_source(SOURCE, fetcher=FakeWeb({API: api_response(data)}))
+        self.assertEqual(
+            text.children,
+            [
+                {"url": f"{SOURCE}/the-report", "title": "The report"},
+                {"url": f"{SOURCE}/annex", "title": "The annex"},
+            ],
+        )
+        self.assertIn("## Documents\n\n- [Data tables](https://assets.example/data.ods)", text.markdown)
+        self.assertNotIn(".pdf", text.markdown)
+
+    def test_a_collection_and_a_topic_list_their_pages_in_their_groups_order(self):
+        def item(name):
+            return {"content_id": name, "title": name.capitalize(), "base_path": f"/{name}"}
+
+        collection = guide(links={"documents": [item("b"), item("ungrouped"), item("a")]})
+        collection["details"]["collection_groups"] = [{"title": "One", "documents": ["a"]}, {"title": "Two", "documents": ["b"]}]
+        # A Service Manual topic has no text of its own.
+        topic = guide(body="", description="", links={"linked_items": [item("d"), item("c")]})
+        topic["details"]["groups"] = [{"name": "One", "content_ids": ["c", "d"]}]
+        for data, names in ((collection, ["a", "b", "ungrouped"]), (topic, ["c", "d"])):
+            with self.subTest(names=names):
+                text = read_source(SOURCE, fetcher=FakeWeb({API: api_response(data)}))
+                self.assertEqual([child["url"] for child in text.children], [f"https://www.gov.uk/{name}" for name in names])
+        self.assertEqual(read_source(SOURCE, fetcher=FakeWeb({API: api_response(topic)})).sections, [])
 
     def test_the_toolkits_collections_and_a_publications_documents(self):
         data = guide(body=f"<p>{LONG_TEXT}</p>")
@@ -732,6 +792,28 @@ class HarvestTests(TestCase):
         self.assertEqual((source.status, source.http_status), (HarvestedSource.Status.OK, 304))
         self.assertIn("Organisations must", source.markdown)
 
+    def test_a_copy_read_under_older_rules_is_read_again_in_full_once(self):
+        web = FakeWeb({API: lambda etag: Response(304, API, {}, b"") if etag == '"v1"' else api_response(guide(), etag='"v1"')})
+        harvest.harvest_source(SOURCE, fetcher=web)
+        HarvestedSource.objects.filter(url=SOURCE).update(harvest_version=0)
+        indexed_at = self._document().indexed_at
+        source = harvest.harvest_source(SOURCE, fetcher=web)
+        self.assertEqual(web.requests[-1], (API, ""))
+        self.assertEqual((source.http_status, source.harvest_version), (200, sources.HARVEST_VERSION))
+        # The same text: nothing to re-index.
+        self.assertEqual(self._document().indexed_at, indexed_at)
+        harvest.harvest_source(SOURCE, fetcher=web)
+        self.assertEqual(web.requests[-1], (API, '"v1"'))
+        with mock.patch.object(sources, "HARVEST_VERSION", sources.HARVEST_VERSION + 1):
+            harvest.harvest_source(SOURCE, fetcher=web)
+        self.assertEqual(web.requests[-1], (API, ""))
+
+    def test_a_refusal_leaves_the_copys_rules_as_they_were(self):
+        harvest.harvest_source(SOURCE, fetcher=FakeWeb({API: api_response(guide())}))
+        HarvestedSource.objects.filter(url=SOURCE).update(harvest_version=0)
+        refused = harvest.harvest_source(SOURCE, fetcher=FakeWeb({API: FetchError("The source answered 403.", status=403)}))
+        self.assertEqual(refused.harvest_version, 0)
+
     def test_a_refusal_or_failure_keeps_the_text_fetched_before(self):
         harvest.harvest_source(SOURCE, fetcher=FakeWeb({API: api_response(guide())}))
         refused = harvest.harvest_source(SOURCE, fetcher=FakeWeb({API: FetchError("The source answered 403.", status=403)}))
@@ -768,6 +850,150 @@ class HarvestTests(TestCase):
         harvest.harvest_source(OTHER_SOURCE, fetcher=FakeWeb({OTHER_API: FetchError("The source answered 403.", status=403)}))
         other = tools.get_document(url=OTHER_SOURCE)
         self.assertTrue(other.notice.endswith("Its page could not be read: The source answered 403."))
+
+
+DOC_ONE = f"{SOURCE}/first-document"
+DOC_TWO = f"{SOURCE}/second-document"
+POINT = "https://www.gov.uk/guidance/point-one"
+KEYS_TEXT = " ".join(["Rotate signing keys every year."] * 10)
+BACKUP_TEXT = " ".join(["Encrypt backups kept offsite."] * 10)
+
+
+def api_url(page_url: str) -> str:
+    return page_url.replace("https://www.gov.uk/", "https://www.gov.uk/api/content/")
+
+
+def publication(**fields) -> dict:
+    data = guide(body=f"<p>{LONG_TEXT}</p>", **fields)
+    data["details"]["attachments"] = [
+        {"title": "First document (HTML)", "attachment_type": "html", "url": DOC_ONE.removeprefix("https://www.gov.uk")},
+        {"title": "First document (PDF)", "attachment_type": "file", "url": "https://assets.example/one.pdf"},
+        {"title": "Second document", "attachment_type": "html", "url": DOC_TWO.removeprefix("https://www.gov.uk")},
+    ]
+    return data
+
+
+def document(title: str, text: str, **fields) -> dict:
+    return guide(title=title, body=f"<h2>What to do</h2><p>{text}</p>", **fields)
+
+
+@override_settings(FEATURE_FLAGS=FLAGS)
+class HarvestTreeTests(TestCase):
+    """An entry's source as pages: what GOV.UK puts under it and its listed parts, each linked to."""
+
+    def setUp(self):
+        self.site = Site.objects.get(is_default_site=True)
+        self.main = make_content_main_page(self.site.root_page)
+        import_fixture(self.main)
+        self.entry = ContentEntryExternalPage.objects.get(slug="external-policy")
+        indexer.rebuild()
+
+    def web(self, extra=None) -> FakeWeb:
+        return FakeWeb(
+            {
+                API: api_response(publication()),
+                api_url(DOC_ONE): api_response(document("First document", KEYS_TEXT), url=api_url(DOC_ONE), etag='"one"'),
+                api_url(DOC_TWO): api_response(document("Second document", BACKUP_TEXT), url=api_url(DOC_TWO)),
+                **(extra or {}),
+            }
+        )
+
+    def harvest(self, web):
+        return harvest.harvest_all(fetcher=web, urls=[SOURCE], delay=0)
+
+    def chunks(self, **filters):
+        return IndexedChunk.objects.filter(document__page_id=self.entry.pk, **filters)
+
+    def test_a_publications_documents_are_indexed_at_their_own_addresses(self):
+        self.harvest(self.web())
+        chunk = self.chunks(text__contains="Rotate signing keys").first()
+        self.assertEqual((chunk.url, chunk.page_title), (DOC_ONE, "First document"))
+        self.assertEqual(chunk.heading_path, "First document › What to do")
+        self.assertEqual(self.chunks(text__contains="Organisations must").first().url, "")
+        self.assertFalse(self.chunks(text__contains=".pdf").exists())
+        self.assertEqual(IndexedDocument.objects.get(page_id=self.entry.pk).metadata["source_pages"], 3)
+        self.assertEqual(search_documents("rotate signing keys")[0].section.url, DOC_ONE)
+
+    def test_pages_are_followed_two_levels_down_and_no_more_than_the_cap(self):
+        def level(n):
+            path = f"{SOURCE}/level-{n}"
+            child = {"title": f"Level {n + 1}", "base_path": f"/guidance/external-policy/level-{n + 1}"}
+            return api_url(path), api_response(guide(title=f"Level {n}", links={"children": [child]}), url=api_url(path))
+
+        top = guide(links={"children": [{"title": "Level 1", "base_path": "/guidance/external-policy/level-1"}]})
+        web = FakeWeb({API: api_response(top), **dict(level(n) for n in (1, 2, 3))})
+        self.harvest(web)
+        fetched = [url for url, _ in web.requests if "/api/" in url]
+        self.assertEqual(fetched, [API, api_url(f"{SOURCE}/level-1"), api_url(f"{SOURCE}/level-2")])
+        self.assertEqual(self.chunks(url=f"{SOURCE}/level-2").first().heading_path, "Level 1 › Level 2 › Devices")
+        HarvestedSource.objects.all().delete()
+        with mock.patch.object(tree, "MAX_PAGES", 2):
+            web.requests.clear()
+            self.harvest(web)
+        self.assertEqual([url for url, _ in web.requests if "/api/" in url], [API, api_url(f"{SOURCE}/level-1")])
+
+    def test_a_listed_part_is_fetched_once_for_every_entry_listing_it(self):
+        for slug in ("external-policy", "external-standard"):
+            page = ContentEntryExternalPage.objects.get(slug=slug)
+            page.source_parts = [{"type": "part", "value": {"url": POINT, "title": "1. Point one"}}]
+            page.save()
+        web = self.web({OTHER_API: api_response(guide(), url=OTHER_API), api_url(POINT): api_response(document("Point one", KEYS_TEXT), url=api_url(POINT))})
+        harvest.harvest_all(fetcher=web, delay=0)
+        self.assertEqual([url for url, _ in web.requests].count(api_url(POINT)), 1)
+        chunk = self.chunks(url=POINT).first()
+        self.assertEqual((chunk.heading_path, chunk.page_title), ("1. Point one › What to do", "1. Point one"))
+        self.assertTrue(IndexedChunk.objects.filter(document__page__slug="external-standard", url=POINT).exists())
+
+    def test_each_page_is_checked_on_its_own_and_a_failure_keeps_its_text(self):
+        web = self.web()
+        self.harvest(web)
+        web.requests.clear()
+        web.pages[api_url(DOC_TWO)] = FetchError("Could not reach the source.")
+        self.harvest(web)
+        self.assertIn((api_url(DOC_ONE), '"one"'), web.requests)
+        self.assertEqual(HarvestedSource.objects.get(url=DOC_TWO).status, "failed")
+        self.assertTrue(self.chunks(url=DOC_TWO, text__contains="Encrypt backups").exists())
+
+    def test_a_page_no_longer_under_the_source_is_dropped(self):
+        self.harvest(self.web())
+        harvest.harvest_all(fetcher=self.web({API: api_response(guide())}), delay=0)
+        self.assertFalse(HarvestedSource.objects.filter(url=DOC_ONE).exists())
+        self.assertFalse(self.chunks(url=DOC_ONE).exists())
+
+    def test_fetch_now_stops_at_its_deadline_after_its_first_page(self):
+        self.harvest(self.web())
+        web = self.web()
+        pages, result = harvest.harvest_entry(self.entry, fetcher=web, deadline=time.monotonic() - 1)
+        self.assertEqual((len(pages), result.left), (3, 2))
+        self.assertEqual([url for url, _ in web.requests if "/api/" in url], [API])
+
+    def test_a_card_whose_best_section_is_on_the_entrys_own_page_shows_its_part(self):
+        self.harvest(self.web())
+        hit = search_documents("rotate signing keys")[0]
+        own = Section("Overview", hit.url)
+        request = RequestFactory().get("/")
+        with_part = dataclasses.replace(hit, section=own, other_sections=[hit.section])
+        self.assertEqual(cards.cards_for([with_part], request)[0]["section"]["url"], DOC_ONE)
+        without = dataclasses.replace(hit, section=own, other_sections=[])
+        self.assertIsNone(cards.cards_for([without], request)[0].get("section"))
+
+    def test_answers_link_to_the_document_they_quote(self):
+        self.harvest(self.web())
+        hit = search_documents("rotate signing keys")[0]
+        card = cards.cards_for([hit], RequestFactory().get("/"))[0]
+        # The page's headings left off: its link goes to the page, not to them.
+        self.assertEqual(card["section"], {"title": "First document", "url": DOC_ONE})
+
+        ticket = summary.read_ticket(summary.make_ticket("How often?", [card]))
+        links = summary.links_for(summary._pages(ticket["c"]))
+        html = summary.render("Yearly, as [d1.1] says.", links)
+        self.assertIn(f'href="{DOC_ONE}">First document</a>', html)
+
+        self.assertEqual(tools.search(query="rotate signing keys").results[0].section.url, DOC_ONE)
+        read = tools.get_document(url=DOC_ONE)
+        self.assertEqual((read.title, read.requested_section), (self.entry.title, "First document › What to do"))
+        self.assertIn("Rotate signing keys", read.markdown)
+        self.assertNotIn("Encrypt backups", read.markdown)
 
 
 @contextmanager
@@ -821,6 +1047,34 @@ class HarvestAdminTests(TestCase):
         self.assertContains(response, "The source answered 403.")
         self.assertContains(response, self.fetch_url)
 
+    def test_the_panel_lists_the_pages_under_the_source(self):
+        HarvestedSource.objects.create(
+            url=SOURCE,
+            status="ok",
+            sections=[{"url": SOURCE, "title": "", "markdown": LONG_TEXT}],
+            children=[{"url": DOC_ONE, "title": "First document"}, {"url": DOC_TWO, "title": "Second document"}],
+        )
+        HarvestedSource.objects.create(url=DOC_ONE, status="ok", sections=[{"url": DOC_ONE, "title": "", "markdown": KEYS_TEXT}])
+        response = self.client.get(reverse("wagtailadmin_pages:edit", args=[self.entry.pk]))
+        self.assertContains(response, f"{len(LONG_TEXT)} characters")
+        self.assertContains(response, "1 of 2 pages held")
+        content = response.content.decode()
+        self.assertLess(content.index(f'href="{DOC_TWO}">Second document</a>'), content.index(f'href="{DOC_ONE}">First document</a>'))
+        self.assertIn("Not fetched yet", content)
+
+    def test_fetch_now_fetches_the_pages_under_the_source(self):
+        web = FakeWeb(
+            {
+                API: api_response(publication()),
+                api_url(DOC_ONE): api_response(document("First document", KEYS_TEXT), url=api_url(DOC_ONE)),
+                api_url(DOC_TWO): FetchError("The source answered 403.", status=403),
+            }
+        )
+        with patched_web(web):
+            response = self.client.post(self.fetch_url, follow=True)
+        self.assertContains(response, "(3 pages, 1 could not be fetched).")
+        self.assertTrue(IndexedChunk.objects.filter(document__page_id=self.entry.pk, url=DOC_ONE).exists())
+
     @override_settings(FEATURE_FLAGS={**FLAGS, "AI": False})
     def test_no_panel_and_no_fetch_with_the_index_off(self):
         response = self.client.get(reverse("wagtailadmin_pages:edit", args=[self.entry.pk]))
@@ -863,3 +1117,21 @@ class HarvestCommandTests(TestCase):
         self.assertIn(f"ok       {SOURCE}: ", output)
         self.assertIn(f"blocked  {OTHER_SOURCE}: The source answered 403.", output)
         self.assertIn("1 ok, 0 failed, 1 blocked", output)
+        self.assertNotIn("Embeddings:", output)
+
+    @override_settings(CONTENT_INDEX_EMBEDDINGS="fake")
+    def test_it_embeds_the_new_text_unless_told_not_to(self):
+        from govuk.content_index import embeddings
+        from govuk.content_index.embeddings import FakeEmbedder
+
+        web = FakeWeb({API: api_response(guide(body=f"<h2>Keys</h2><p>{KEYS_TEXT}</p>"))})
+        with mock.patch.object(embeddings, "_fake", FakeEmbedder()), patched_web(web):
+            out = StringIO()
+            call_command("harvest_external_sources", "--url", SOURCE, "--no-embed", stdout=out)
+            self.assertNotIn("Embeddings:", out.getvalue())
+            chunk = IndexedChunk.objects.filter(text__contains="Rotate signing keys").get()
+            self.assertFalse(ContentEmbedding.objects.filter(text_hash=chunk.embedding_hash).exists())
+            out = StringIO()
+            call_command("harvest_external_sources", "--url", SOURCE, stdout=out)
+        self.assertIn("Embeddings: ", out.getvalue())
+        self.assertTrue(ContentEmbedding.objects.filter(text_hash=chunk.embedding_hash).exists())

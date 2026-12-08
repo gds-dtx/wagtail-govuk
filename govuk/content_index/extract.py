@@ -41,6 +41,7 @@ from govuk.models import (
 
 from .chunking import Chunk, Part, chunk_parts, parts_markdown
 from .markdown import Links, rich_text_markdown, stream_markdown
+from .tree import entry_tree
 
 SUB_PAGE_MODELS = (ContentRequirementPage, ContentStepPage, ContentGuidePage)
 
@@ -304,21 +305,42 @@ def _entry_page(entry, document: DocumentData, links: Links, ctx: IndexContext) 
 
 
 def _source_text(entry, document: DocumentData, ctx: IndexContext) -> list[Part]:
-    """An external entry's harvested source text.
+    """An external entry's harvested source text, each section with its page's address.
 
-    The last-checked time is left out, or every harvest would rewrite the row.
+    The entry's own page's text has no address of its own (the entry's is its
+    source's). The last-checked time is left out, or every harvest would
+    rewrite the row.
     """
-    source = ctx.harvested.get(entry.source_url)
-    if source is None or not source.markdown:
+    parts, pages_held, updated = [], 0, []
+    for page in entry_tree(entry, ctx.harvested):
+        source = ctx.harvested.get(page.url)
+        if source is None or not source.sections:
+            continue
+        pages_held += 1
+        if source.source_updated_at:
+            updated.append(source.source_updated_at)
+        for section in source.sections:
+            path = [*page.path, *([section["title"]] if section.get("title") else [])]
+            # The entry's own page, bar a multi-part guide's later parts (each at its own address).
+            own_address = not page.path and (not section.get("title") or section.get("url") == entry.source_url)
+            parts.append(
+                Part(
+                    section.get("markdown") or "",
+                    path=path,
+                    url="" if own_address else section.get("url") or page.url,
+                    page_title=path[-1] if path else "",
+                )
+            )
+    root = ctx.harvested.get(entry.source_url)
+    if not pages_held:
         document.metadata["source_text"] = "unavailable"
-        document.metadata["source_text_reason"] = source.reason if source else "Not fetched yet."
+        document.metadata["source_text_reason"] = root.reason if root else "Not fetched yet."
         return []
     document.metadata["source_text"] = "fetched"
-    document.metadata["source_title"] = source.title
-    document.metadata["source_updated_at"] = (
-        source.source_updated_at.isoformat() if source.source_updated_at else ""
-    )
-    return [Part(source.markdown)]
+    document.metadata["source_title"] = root.title if root else ""
+    document.metadata["source_pages"] = pages_held
+    document.metadata["source_updated_at"] = max(updated).isoformat() if updated else ""
+    return parts
 
 
 def _sub_page(page, document: DocumentData, links: Links, ctx: IndexContext) -> None:

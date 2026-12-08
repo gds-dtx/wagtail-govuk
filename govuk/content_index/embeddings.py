@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import re
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -262,10 +263,12 @@ def wanted_texts() -> tuple[dict[str, str], int]:
     return wanted, stale
 
 
-def embed_missing(*, embedder=None, dry_run: bool = False) -> EmbedResult:
+def embed_missing(*, embedder=None, dry_run: bool = False, deadline: float | None = None) -> EmbedResult:
     """Embed texts with no vector from this model and remove unused vectors.
 
     Stale rows mean the embedded text changed without an ``INDEX_VERSION`` bump.
+    Past ``deadline`` (after the first batch) no batch is started: ``left``
+    counts the rest, and unused vectors are kept until a run gets to the end.
     """
     from govuk.models import ContentEmbedding
 
@@ -289,6 +292,9 @@ def embed_missing(*, embedder=None, dry_run: bool = False) -> EmbedResult:
 
     failed_in_a_row = 0
     for start in range(0, len(missing), BATCH_SIZE):
+        if deadline is not None and start and time.monotonic() >= deadline:
+            result.counts["left"] = len(missing) - start
+            break
         batch = missing[start : start + BATCH_SIZE]
         try:
             vectors = embedder.embed([wanted[digest] for digest in batch])
@@ -312,6 +318,8 @@ def embed_missing(*, embedder=None, dry_run: bool = False) -> EmbedResult:
         )
         result.counts["embedded"] += len(batch)
 
+    if result.counts["left"]:
+        return result
     for start in range(0, len(unused), 500):
         ContentEmbedding.objects.filter(pk__in=unused[start : start + 500]).delete()
     result.counts["removed"] = len(unused)

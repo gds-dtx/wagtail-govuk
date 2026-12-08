@@ -137,10 +137,12 @@ class _Importer:
         self.update_existing = update_existing
         self.user = user
         self.result = ImportResult()
-        self.entry_pages: dict[str, object] = {}
+        # By entry id; ids, not pages, so the state survives between a job's steps.
+        self.entry_pages: dict[str, int | None] = {}
         self.related: dict[str, list[str]] = {}
         # Slugs given out this run, by parent, so two documents never share a page.
         self.slugs: dict[int, set[str]] = {}
+        self._group_pages = None
 
     def _add_child(self, parent, page):
         if not self.publish:
@@ -246,7 +248,7 @@ class _Importer:
         model = model or models.ContentEntryExternalPage
 
         page = self._existing(model, self.main_page, record.id)
-        self.entry_pages[record.id] = page
+        self.entry_pages[record.id] = page.pk if page is not None else None
         if page is not None and not self.update_existing:
             self.result.skipped += 1
             return
@@ -262,7 +264,7 @@ class _Importer:
         if record.source.get("type") in ("hosted", "repo") and model is not models.ContentEntryToolPage:
             self._content(page, record)
         self._save(page, updated=not created)
-        self.entry_pages[record.id] = page
+        self.entry_pages[record.id] = page.pk
         self.related[record.id] = record.related
 
     def _entry_fields(self, page, record):
@@ -290,6 +292,11 @@ class _Importer:
         page.version = record.version
         if hasattr(page, "links"):
             page.links = [{"type": "link", "value": link} for link in record.links]
+        if hasattr(page, "source_parts"):
+            page.source_parts = [
+                {"type": "part", "value": {"url": part["path"], "title": part["title"]}}
+                for part in (record.parts if external else [])
+            ]
 
     def _content_files(self, record) -> tuple[dict, RepositoryRef | None]:
         """The entry's own files, and the repository they are served from (if any)."""
@@ -451,6 +458,8 @@ class _Importer:
         return getattr(models, name)
 
     def related_entries(self):
+        from wagtail.models import Page
+
         for entry_id, related in self.related.items():
             targets = [self.entry_pages[r] for r in related if self.entry_pages.get(r)]
             missing = [r for r in related if not self.entry_pages.get(r)]
@@ -459,9 +468,65 @@ class _Importer:
                     f"{entry_id}: related {', '.join(missing)} not in the catalogue; left out"
                 )
             if targets:
-                page = self.entry_pages[entry_id]
-                page.related_entries = [{"type": "entry", "value": target.pk} for target in targets]
+                page = Page.objects.get(pk=self.entry_pages[entry_id]).specific
+                page.related_entries = [{"type": "entry", "value": target} for target in targets]
                 self._save(page)
+
+    # -- run in steps (a whole import, or an admin job's) ------------------------------
+
+    def begin(self, catalogue) -> None:
+        """Vocabularies and groups."""
+        self.result.warnings.extend(catalogue.warnings)
+        with transaction.atomic():
+            self.vocabularies(catalogue.vocabularies)
+            self.groups(catalogue.vocabularies)
+
+    def group_pages(self) -> dict:
+        from govuk.models import ContentGroupPage
+
+        if self._group_pages is None:
+            self._group_pages = {page.slug: page for page in ContentGroupPage.objects.child_of(self.main_page)}
+        return self._group_pages
+
+    def import_entry(self, record) -> None:
+        """In its own transaction: a failure is a warning, and the rest still import."""
+        counts = (self.result.created, self.result.updated, self.result.skipped)
+        slugs = {parent: set(taken) for parent, taken in self.slugs.items()}
+        try:
+            with transaction.atomic():
+                self.entry(record, self.group_pages())
+        except (GuidanceSyncError, ValidationError) as exc:
+            # Rolled back, so restore the counts too.
+            self.result.created, self.result.updated, self.result.skipped = counts
+            self.slugs = slugs
+            self.entry_pages.pop(record.id, None)
+            self.related.pop(record.id, None)
+            message = "; ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+            self.result.warnings.append(f"{record.id}: {message}")
+
+    def finish(self) -> None:
+        with transaction.atomic():
+            self.related_entries()
+
+    def state(self) -> dict:
+        return {
+            "entry_pages": self.entry_pages,
+            "related": self.related,
+            "slugs": {str(parent): sorted(taken) for parent, taken in self.slugs.items()},
+            "result": {
+                "created": self.result.created,
+                "updated": self.result.updated,
+                "skipped": self.result.skipped,
+                "warnings": self.result.warnings,
+            },
+        }
+
+    def restore(self, state: dict) -> "_Importer":
+        self.entry_pages = dict(state["entry_pages"])
+        self.related = {key: list(value) for key, value in state["related"].items()}
+        self.slugs = {int(parent): set(taken) for parent, taken in state["slugs"].items()}
+        self.result = ImportResult(**{**state["result"], "warnings": list(state["result"]["warnings"])})
+        return self
 
 
 def import_catalogue(
@@ -490,24 +555,8 @@ def import_catalogue(
         update_existing=update_existing,
         user=user,
     )
-    importer.result.warnings.extend(catalogue.warnings)
-    with transaction.atomic():
-        importer.vocabularies(catalogue.vocabularies)
-        groups = importer.groups(catalogue.vocabularies)
+    importer.begin(catalogue)
     for record in catalogue.entries:
-        counts = (importer.result.created, importer.result.updated, importer.result.skipped)
-        slugs = {parent: set(taken) for parent, taken in importer.slugs.items()}
-        try:
-            with transaction.atomic():
-                importer.entry(record, groups)
-        except (GuidanceSyncError, ValidationError) as exc:
-            # Rolled back, so restore the counts too.
-            importer.result.created, importer.result.updated, importer.result.skipped = counts
-            importer.slugs = slugs
-            importer.entry_pages.pop(record.id, None)
-            importer.related.pop(record.id, None)
-            message = "; ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
-            importer.result.warnings.append(f"{record.id}: {message}")
-    with transaction.atomic():
-        importer.related_entries()
+        importer.import_entry(record)
+    importer.finish()
     return importer.result

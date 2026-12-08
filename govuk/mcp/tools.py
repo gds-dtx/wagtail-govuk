@@ -19,10 +19,10 @@ from govuk.content_index.search import (
     MAX_LIMIT,
     MAX_QUERY_LENGTH,
     SearchError,
+    chunk_url,
     document_url,
     find_document,
     search_documents,
-    section_url,
 )
 from govuk.models import HarvestedSource, IndexedDocument
 from govuk.service.db import release_connections
@@ -229,7 +229,9 @@ class Document(BaseModel):
     requested_section: str | None = Field(
         description="The heading of the section the address pointed at, if it named one."
     )
-    markdown: str = Field(description="The content, as Markdown.")
+    markdown: str = Field(
+        description="The content, as Markdown; for an address of one page of an external entry's source, that page's."
+    )
     truncated: bool = Field(description="Whether the Markdown was cut short because the page is very long.")
 
 
@@ -247,7 +249,9 @@ def get_document(
     records about it and a list of its sections.
 
     Takes an address from search, or any address or path on this site. An
-    address ending in #anchor names the section it points at.
+    address ending in #anchor names the section it points at. The address of
+    a page that is part of an external entry's source (a section's url from
+    search) gives that entry, with that page's text.
     """
     with _tool_call("get_document") as call:
         found = find_document(url)
@@ -255,20 +259,30 @@ def get_document(
             raise ToolError("Nothing is published at that address. Search for the page to find its address.")
         document, fragment = found
         call.results = 1
-        return _document(document, fragment)
+        return _document(document, fragment, url)
 
 
-def _document(document: IndexedDocument, fragment: str) -> Document:
+def _part_chunks(chunks, url: str) -> list:
+    """The chunks from the page at ``url``, when it is a part of an external entry's source."""
+    addresses = {url, url.rstrip("/"), url.rstrip("/") + "/"}
+    return [chunk for chunk in chunks if chunk.url and chunk.url in addresses]
+
+
+def _document(document: IndexedDocument, fragment: str, url: str = "") -> Document:
     address = document_url(document)
     root_url = document.site.root_url if document.site_id else ""
     chunks = list(document.chunks.all())
     sections = []
     for chunk in chunks:
-        link = SectionLink(heading=chunk.heading_path, url=section_url(address, chunk.anchor))
+        link = SectionLink(heading=chunk.heading_path, url=chunk_url(address, chunk))
         if not sections or sections[-1].url != link.url or sections[-1].heading != link.heading:
             sections.append(link)  # a section split in two is listed once
     requested = next((chunk.heading_path for chunk in chunks if fragment and chunk.anchor == fragment), None)
     markdown = document.markdown
+    part = _part_chunks(chunks, url) if url else []
+    if part:
+        requested = part[0].heading_path
+        markdown = _chunks_markdown(part)
     truncated = len(markdown) > MAX_MARKDOWN_CHARS
     checked_at = _checked_dates([document.source_url]).get(document.source_url)
     return Document(
@@ -291,3 +305,13 @@ def _document(document: IndexedDocument, fragment: str) -> Document:
         markdown=markdown[:MAX_MARKDOWN_CHARS] if truncated else markdown,
         truncated=truncated,
     )
+
+
+def _chunks_markdown(chunks) -> str:
+    out, heading = [], None
+    for chunk in chunks:
+        if chunk.heading_path and chunk.heading_path != heading:
+            out.append(f"## {chunk.heading_path}")
+        heading = chunk.heading_path
+        out.append(chunk.text)
+    return "\n\n".join(out)

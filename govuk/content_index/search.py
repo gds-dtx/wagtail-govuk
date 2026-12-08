@@ -5,14 +5,15 @@ Kept free of the MCP SDK so the site's own search can use it too.
 
 import logging
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
 from django.db import connections
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import F, OuterRef, Q, Subquery, Window
+from django.db.models.functions import RowNumber
 from wagtail.models import Site
 
 from govuk.features import catalogue_enabled
@@ -53,6 +54,8 @@ FUSION_WEIGHTS = {
     "meaning_documents": 1.0,
 }
 MEANING_SECTIONS = 50
+# Fusion ranks chunks, so one long document's many near sections would push every other document down.
+MEANING_SECTIONS_PER_DOCUMENT = 10
 MEANING_DOCUMENTS = 20
 
 SEMANTIC_OK, SEMANTIC_OFF, SEMANTIC_UNAVAILABLE = "ok", "off", "unavailable"
@@ -66,6 +69,7 @@ class SearchError(ValueError):
 class Section:
     heading_path: str
     url: str
+    page_title: str = ""  # an external entry's part: the page the section is on
 
 
 @dataclass
@@ -109,6 +113,11 @@ def document_url(document: IndexedDocument) -> str:
 
 def section_url(document_address: str, anchor: str) -> str:
     return f"{document_address}#{anchor}" if anchor else document_address
+
+
+def chunk_url(document_address: str, chunk) -> str:
+    """An external entry's section links to the page it came from, where it has one."""
+    return section_url(chunk.url or document_address, chunk.anchor)
 
 
 def clean_query(query, max_length: int = MAX_QUERY_LENGTH) -> str:
@@ -166,14 +175,15 @@ def search(
         raise ValueError(f"mode must be one of {MODES}")
     query = clean_query(query, max_length)
     limit = max(1, min(int(limit), MAX_LIMIT))
-    documents = in_search_scope(IndexedDocument.objects.all())
+    # Not markdown: a harvested entry's runs to megabytes, and every chunk row would carry a copy.
+    documents = in_search_scope(IndexedDocument.objects.defer("markdown"))
     if origin:
         documents = documents.filter(origin=origin)
     if kind:
         documents = documents.filter(kind=kind)
     if type_label:
         documents = documents.filter(type_label__iexact=type_label.strip())
-    chunks = IndexedChunk.objects.filter(document__in=documents.values("pk"))
+    chunks = IndexedChunk.objects.filter(document__in=documents.values("pk")).defer("document__markdown")
     postgres = connections[documents.db].vendor == "postgresql"
     terms = _terms(query)
 
@@ -334,13 +344,15 @@ def _hit(entry: dict, terms: list[str]) -> SearchHit:
         url=address,
         score=entry["score"],
         snippet=_snippet(best.text, terms),
-        section=Section(best.heading_path, section_url(address, best.anchor)),
-        other_sections=[
-            Section(chunk.heading_path, section_url(address, chunk.anchor)) for chunk in others
-        ],
+        section=_section(address, best),
+        other_sections=[_section(address, chunk) for chunk in others],
         section_ids=[best.pk, *(chunk.pk for chunk in others)],
         **how,
     )
+
+
+def _section(address: str, chunk) -> Section:
+    return Section(chunk.heading_path, chunk_url(address, chunk), chunk.page_title)
 
 
 def _postgres_sections(chunks, search_query: SearchQuery) -> list[tuple[IndexedChunk, float]]:
@@ -437,9 +449,12 @@ def _sqlite_documents(documents, query) -> list[tuple[IndexedDocument, float]]:
 
 def _meaning_sections(chunks, vector, model_key: str, postgres: bool) -> list[tuple[IndexedChunk, float]]:
     chunks = chunks.exclude(embedding_hash="").select_related("document__site")
+    per_document = MEANING_SECTIONS_PER_DOCUMENT
     if postgres:
-        return _postgres_closest(chunks, vector, model_key, MEANING_SECTIONS, ("document_id", "position"))
-    return _python_closest(chunks, vector, model_key, MEANING_SECTIONS)
+        return _postgres_closest(
+            chunks, vector, model_key, MEANING_SECTIONS, ("document_id", "position"), per_document=per_document
+        )
+    return _python_closest(chunks, vector, model_key, MEANING_SECTIONS, per_document=per_document)
 
 
 def _meaning_documents(documents, vector, model_key: str, postgres: bool) -> list[tuple[IndexedDocument, float]]:
@@ -449,22 +464,27 @@ def _meaning_documents(documents, vector, model_key: str, postgres: bool) -> lis
     return _python_closest(documents, vector, model_key, MEANING_DOCUMENTS)
 
 
-def _postgres_closest(rows, vector, model_key: str, limit: int, tie_break: tuple) -> list[tuple]:
-    """Exact nearest neighbours by cosine distance; no ANN index needed at this size."""
+def _postgres_closest(
+    rows, vector, model_key: str, limit: int, tie_break: tuple, *, per_document: int | None = None
+) -> list[tuple]:
+    """Exact nearest neighbours by cosine distance; no ANN index needed at this size.
+
+    ``per_document``: chunks only, at most that many from each document.
+    """
     from pgvector.django import CosineDistance
 
     stored = ContentEmbedding.objects.filter(model=model_key, text_hash=OuterRef("embedding_hash")).values(
         "vector"
     )[:1]
-    ranked = (
-        rows.annotate(distance=CosineDistance(Subquery(stored), vector))
-        .filter(distance__isnull=False)
-        .order_by("distance", *tie_break)[:limit]
-    )
+    ranked = rows.annotate(distance=CosineDistance(Subquery(stored), vector)).filter(distance__isnull=False)
+    if per_document:
+        nearest_in_document = Window(RowNumber(), partition_by=F("document_id"), order_by=[F("distance"), *tie_break])
+        ranked = ranked.annotate(place=nearest_in_document).filter(place__lte=per_document)
+    ranked = ranked.order_by("distance", *tie_break)[:limit]
     return [(row, 1.0 - float(row.distance)) for row in ranked]
 
 
-def _python_closest(rows, vector, model_key: str, limit: int) -> list[tuple]:
+def _python_closest(rows, vector, model_key: str, limit: int, *, per_document: int | None = None) -> list[tuple]:
     """As ``_postgres_closest``, in Python, since SQLite has no vector type."""
     rows = list(rows)
     stored = dict(
@@ -478,6 +498,14 @@ def _python_closest(rows, vector, model_key: str, limit: int) -> list[tuple]:
         if row.embedding_hash in stored
     ]
     scored.sort(key=lambda pair: -pair[1])
+    if per_document:
+        taken = Counter()
+        kept = []
+        for row, score in scored:
+            if taken[row.document_id] < per_document:
+                taken[row.document_id] += 1
+                kept.append((row, score))
+        scored = kept
     return scored[:limit]
 
 
@@ -520,10 +548,12 @@ def find_document(url) -> tuple[IndexedDocument, str] | None:
         host = (parts.hostname or "").lower()
         sites = [site for site in Site.objects.all() if site.hostname.lower() == host]
         if not sites:
+            addresses = {raw, raw.rstrip("/"), raw.rstrip("/") + "/"}
+            external = documents.filter(origin=IndexedDocument.Origin.EXTERNAL)
+            # Else a part of an entry's source.
             document = (
-                documents.filter(origin=IndexedDocument.Origin.EXTERNAL)
-                .filter(Q(source_url=raw) | Q(source_url=raw.rstrip("/")) | Q(source_url=raw.rstrip("/") + "/"))
-                .first()
+                external.filter(source_url__in=addresses).first()
+                or external.filter(chunks__url__in=addresses).distinct().first()
             )
             return (document, "") if document else None
         documents = documents.filter(site__in=sites)

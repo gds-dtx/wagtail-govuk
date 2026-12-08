@@ -166,11 +166,45 @@ def _serialise_framework_wording(site: Site) -> dict[str, str]:
 
 
 def import_pages_from_payload(*, payload: dict, site: Site, user) -> PageImportResult:
+    """The whole import in one go; the admin runs the same steps as a job (``page_import_job``)."""
+    result, ok = check_payload(payload)
+    if not ok:
+        return result
+    tag_lookup = import_setup(payload, site=site, user=user, result=result)
+    if skills_enabled():
+        raw = _raw_parts(payload)
+        _import_skills(raw["skills"], user=user, result=result)
+        _import_roles(raw["roles"], user=user, result=result)
+    site_root = import_home(payload, site=site, user=user, result=result)
+    pages: dict[str, Page | None] = {}
+    for path, parent in page_nodes(_raw_parts(payload)["pages"]):
+        _import_node_at(payload, path, parent, pages, site_root=site_root, user=user, result=result, tag_lookup=tag_lookup)
+    return result
+
+
+def skills_enabled() -> bool:
+    return bool(settings.FEATURE_FLAGS.get("SKILLS"))
+
+
+def _raw_parts(payload: dict) -> dict:
+    """The payload's lists, as ``check_payload`` accepted them."""
+    enabled = skills_enabled()
+    return {
+        "tags": payload.get("tags") or [],
+        "pages": payload.get("pages") or [],
+        "skills": (payload.get("skills") or []) if enabled else [],
+        "roles": (payload.get("roles") or []) if enabled else [],
+        "wording": payload.get("wording") if enabled else None,
+    }
+
+
+def check_payload(payload) -> tuple[PageImportResult, bool]:
+    """The checks made before anything is written: the result so far, and whether to go on."""
     result = PageImportResult()
     if not isinstance(payload, dict):
         result.skipped += 1
         result.errors.append("Import payload must be a JSON object.")
-        return result
+        return result, False
 
     raw_tags = payload.get("tags", [])
     if raw_tags is None:
@@ -178,7 +212,7 @@ def import_pages_from_payload(*, payload: dict, site: Site, user) -> PageImportR
     if not isinstance(raw_tags, list):
         result.skipped += 1
         result.errors.append("Payload 'tags' value must be an array when provided.")
-        return result
+        return result, False
 
     raw_pages = payload.get("pages", [])
     if raw_pages is None:
@@ -186,7 +220,7 @@ def import_pages_from_payload(*, payload: dict, site: Site, user) -> PageImportR
     if not isinstance(raw_pages, list):
         result.skipped += 1
         result.errors.append("Payload must contain a 'pages' array.")
-        return result
+        return result, False
     if _has_rich_text_page_bodies(raw_pages):
         result.skipped += 1
         result.errors.append(
@@ -194,70 +228,105 @@ def import_pages_from_payload(*, payload: dict, site: Site, user) -> PageImportR
             "cannot be imported: its pages' text would arrive empty. Export the "
             "pages again from an instance running this version."
         )
-        return result
+        return result, False
 
     raw_skills: list = []
     raw_roles: list = []
     raw_wording = None
-    skills_enabled = bool(settings.FEATURE_FLAGS.get("SKILLS"))
-    if skills_enabled:
+    framework_on = skills_enabled()
+    if framework_on:
         raw_skills = payload.get("skills", []) or []
         raw_roles = payload.get("roles", []) or []
         raw_wording = payload.get("wording")
         if not isinstance(raw_skills, list):
             result.skipped += 1
             result.errors.append("Payload 'skills' value must be an array when provided.")
-            return result
+            return result, False
         if not isinstance(raw_roles, list):
             result.skipped += 1
             result.errors.append("Payload 'roles' value must be an array when provided.")
-            return result
+            return result, False
     else:
         _report_skills_feature_is_off(payload, result=result)
 
     if not raw_pages and not raw_skills and not raw_roles and not raw_tags and not raw_wording:
         result.skipped += 1
-        if skills_enabled:
+        if framework_on:
             result.errors.append(
                 "Payload must contain at least one entry in 'tags', 'pages', 'skills', "
                 "'roles' or 'wording'."
             )
         else:
             result.errors.append("Payload must contain at least one entry in 'tags' or 'pages'.")
-        return result
+        return result, False
 
+    return result, True
+
+
+def import_setup(payload: dict, *, site: Site, user, result: PageImportResult) -> dict:
+    """The site's name, the tags and the framework's wording; returns the tag lookup the pages use."""
+    raw = _raw_parts(payload)
     _import_site_name(payload.get("site"), site=site)
+    tag_lookup = _import_tags_from_payload(raw_tags=raw["tags"], raw_pages=raw["pages"], user=user, result=result)
+    if skills_enabled():
+        _import_framework_wording(raw["wording"], site=site, user=user, result=result)
+    return tag_lookup
 
-    tag_lookup = _import_tags_from_payload(
-        raw_tags=raw_tags, raw_pages=raw_pages, user=user, result=result
-    )
 
-    if skills_enabled:
-        _import_framework_wording(raw_wording, site=site, user=user, result=result)
-        _import_skills(raw_skills, user=user, result=result)
-        _import_roles(raw_roles, user=user, result=result)
-        _import_site_wide_changelog(
-            payload.get("changelog"), user=user, result=result
-        )
-
-    site_root = _replace_placeholder_home_page(
-        raw_pages,
+def import_home(payload: dict, *, site: Site, user, result: PageImportResult) -> Page:
+    """The site-wide changelog, then the home page; returns the page the file's pages go under."""
+    if skills_enabled():
+        _import_site_wide_changelog(payload.get("changelog"), user=user, result=result)
+    return _replace_placeholder_home_page(
+        _raw_parts(payload)["pages"],
         site=site,
         site_root=site.root_page.specific,
         user=user,
         result=result,
     )
-    for node in raw_pages:
-        _import_page_node(
-            node=node,
-            parent_page=site_root,
-            site_root=site_root,
-            user=user,
-            result=result,
-            tag_lookup=tag_lookup,
-        )
 
-    return result
+
+def page_nodes(raw_pages: list) -> list[tuple[str, str | None]]:
+    """Every page in the file as ``(path, parent's path)``, parents first; a path is like ``"0/3/1"``."""
+    out: list[tuple[str, str | None]] = []
+
+    def walk(nodes, parent):
+        for number, node in enumerate(nodes):
+            path = str(number) if parent is None else f"{parent}/{number}"
+            out.append((path, parent))
+            children = node.get("children") if isinstance(node, dict) else None
+            if isinstance(children, list):
+                walk(children, path)
+
+    walk(raw_pages if isinstance(raw_pages, list) else [], None)
+    return out
+
+
+def page_node_at(raw_pages: list, path: str):
+    nodes, node = raw_pages, None
+    for number in path.split("/"):
+        node = nodes[int(number)]
+        nodes = node.get("children") if isinstance(node, dict) else None
+    return node
+
+
+def _import_node_at(payload, path, parent, pages: dict, *, site_root, user, result, tag_lookup) -> None:
+    """Imports the page at ``path`` into ``pages`` (path to page, or None).
+
+    A page whose parent was not imported is left out, as its parent's failure
+    always left its children out.
+    """
+    if parent is not None and pages.get(parent) is None:
+        pages[path] = None
+        return
+    pages[path] = _import_page_node(
+        node=page_node_at(_raw_parts(payload)["pages"], path),
+        parent_page=site_root if parent is None else pages[parent],
+        site_root=site_root,
+        user=user,
+        result=result,
+        tag_lookup=tag_lookup,
+    )
 
 
 def dump_payload_as_json(payload: dict) -> str:
@@ -1110,6 +1179,10 @@ def _import_roles(raw_roles: list, *, user, result: PageImportResult):
         slug = _import_role_node(node=node, user=user, result=result)
         if slug:
             imported_slugs.add(slug)
+    import_role_references(raw_roles, imported_slugs=imported_slugs, result=result)
+
+
+def import_role_references(raw_roles: list, *, imported_slugs: set[str], result: PageImportResult):
     if not imported_slugs:
         return
 
@@ -1502,19 +1575,20 @@ def _import_page_node(
     user,
     result: PageImportResult,
     tag_lookup: dict[str, dict[str, int]] | None = None,
-):
+) -> Page | None:
+    """One page, not its children: the page they go under, or None to leave them out."""
     result.processed += 1
     if not isinstance(node, dict):
         result.skipped += 1
         result.errors.append("Skipped page entry because it is not an object.")
-        return
+        return None
 
     model_label = str(node.get("model") or "").strip()
     model_class = _resolve_model_class(model_label)
     if model_class is None:
         result.skipped += 1
         result.errors.append(f"Skipped page with unknown model '{model_label}'.")
-        return
+        return None
 
     raw_settings = node.get("settings")
     if not isinstance(raw_settings, dict):
@@ -1526,7 +1600,7 @@ def _import_page_node(
         result.errors.append(
             f"Skipped page for model '{model_label}' because the slug is missing."
         )
-        return
+        return None
 
     if (
         parent_page.pk == site_root.pk
@@ -1551,18 +1625,7 @@ def _import_page_node(
             "it can be neither updated in place nor replaced. The pages "
             "inside it were still imported."
         )
-        child_entries = node.get("children")
-        if isinstance(child_entries, list):
-            for child_node in child_entries:
-                _import_page_node(
-                    node=child_node,
-                    parent_page=site_root,
-                    site_root=site_root,
-                    user=user,
-                    result=result,
-                    tag_lookup=tag_lookup,
-                )
-        return
+        return site_root
 
     try:
         with transaction.atomic():
@@ -1594,22 +1657,11 @@ def _import_page_node(
                 result.created += 1
             else:
                 result.updated += 1
-
-            child_entries = node.get("children")
-            if isinstance(child_entries, list):
-                imported_parent = page.specific
-                for child_node in child_entries:
-                    _import_page_node(
-                        node=child_node,
-                        parent_page=imported_parent,
-                        site_root=site_root,
-                        user=user,
-                        result=result,
-                        tag_lookup=tag_lookup,
-                    )
     except (ValidationError, ValueError, PermissionError) as exc:
         result.skipped += 1
         result.errors.append(f"Skipped '{slug}': {exc}")
+        return None
+    return page.specific
 
 
 def _write_page(page: Page, *, node: dict, action: str, user, result, tag_lookup):

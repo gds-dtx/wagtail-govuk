@@ -1,5 +1,7 @@
 
 from django import forms
+from django.urls import reverse
+from wagtail.admin.menu import AdminOnlyMenuItem
 from wagtail.contrib.settings.registry import SettingMenuItem
 from wagtail.snippets.views.snippets import (
     IndexView as SnippetIndexView,
@@ -7,6 +9,7 @@ from wagtail.snippets.views.snippets import (
     SnippetViewSetGroup,
 )
 
+from govuk.features import content_index_enabled
 from govuk.models import (
     CapabilityFrameworkWordingSettings,
     CatalogueProfession,
@@ -186,6 +189,21 @@ class ContentCatalogueViewSetGroup(SnippetViewSetGroup):
     menu_icon = "folder-open-inverse"
     menu_order = 216
     items = (CatalogueTypeViewSet, CatalogueScopeViewSet, CatalogueProfessionViewSet)
+
+    def get_submenu_items(self):
+        menu_items = super().get_submenu_items()
+        if content_index_enabled():
+            # A plain admin view, not a snippet, for superusers only.
+            menu_items.append(
+                AdminOnlyMenuItem(
+                    "Index",
+                    reverse("govuk_content_index"),
+                    name="content-index",
+                    icon_name="search",
+                    order=len(menu_items) + 1,
+                )
+            )
+        return menu_items
 
 
 class FeedbackIndexView(SnippetIndexView):

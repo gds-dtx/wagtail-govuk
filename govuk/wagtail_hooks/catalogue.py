@@ -3,6 +3,8 @@
 Each needs publish permission on its page (an export includes unpublished entries).
 """
 
+import time
+
 from django import forms
 from django.contrib import messages
 from django.http import Http404, HttpResponse, HttpResponseNotAllowed
@@ -17,7 +19,6 @@ from govuk.catalogue.import_catalogue import (
     MAX_ZIP_BYTES,
     files_from_github,
     files_from_zip,
-    import_catalogue,
 )
 from govuk.features import catalogue_enabled, content_index_enabled
 from govuk.models import (
@@ -25,6 +26,9 @@ from govuk.models import (
     ContentMainPage,
     HarvestedSource,
 )
+
+# Fetch now answers within a request; the timer fetches what it leaves.
+FETCH_NOW_SECONDS = 20
 
 
 class CatalogueImportForm(forms.Form):
@@ -71,19 +75,30 @@ def _main_page_for(request, page_id):
 
 
 def catalogue_import_view(request, page_id):
+    """The import form, then the import's job: the files are read here, the entries in its steps."""
+    from govuk import admin_jobs
+    from govuk.catalogue import import_job
+    from govuk.catalogue.catalogue import read_catalogue
+
+    from .admin_jobs import job_context
+
     page, denied = _main_page_for(request, page_id)
     if denied:
         return denied
     if request.method not in ("GET", "POST"):
         return HttpResponseNotAllowed(["GET", "POST"])
 
-    result, error = None, ""
+    error = ""
     form = (
         CatalogueImportForm(request.POST, request.FILES)
         if request.method == "POST"
         else CatalogueImportForm()
     )
     if request.method == "POST" and form.is_valid():
+        existing = admin_jobs.unfinished(import_job.lane(page))
+        if existing is not None:
+            messages.warning(request, "An import into this page has not finished: continue or stop it first.")
+            return redirect("govuk_catalogue_import", page.pk)
         data = form.cleaned_data
         try:
             if data["zip_file"]:
@@ -92,7 +107,12 @@ def catalogue_import_view(request, page_id):
                 files, repository = files_from_github(
                     data["repository"].strip(), branch=data["branch"].strip()
                 )
-            result = import_catalogue(
+            # A catalogue that cannot be read is an error here, before any job.
+            read_catalogue(files)
+        except GuidanceSyncError as exc:
+            error = str(exc)
+        else:
+            import_job.start(
                 page,
                 files,
                 repository=repository,
@@ -100,16 +120,18 @@ def catalogue_import_view(request, page_id):
                 update_existing=data["update"],
                 user=request.user,
             )
-        except GuidanceSyncError as exc:
-            error = str(exc)
+            return redirect("govuk_catalogue_import", page.pk)
 
+    job = admin_jobs.latest(import_job.lane(page))
+    context = job_context(request, job)
     return render(
         request,
         "wagtailadmin/catalogue/import.html",
         {
             "page": page,
             "form": form,
-            "result": result,
+            **context,
+            "result": import_job.result(job) if job and not context["running"] else None,
             "error": error,
             "edit_url": reverse("wagtailadmin_pages:edit", args=[page.pk]),
             "explore_url": reverse("wagtailadmin_explore", args=[page.pk]),
@@ -142,15 +164,27 @@ def catalogue_fetch_source_view(request, page_id):
         raise Http404
     edit_url = reverse("wagtailadmin_pages:edit", args=[page.pk])
     if request.method == "POST":
-        from govuk.content_index.harvest import harvest_source
+        from govuk.content_index.harvest import harvest_entry
 
-        source = harvest_source(page.source_url, force=True)
-        if source.status == HarvestedSource.Status.OK:
-            messages.success(request, f"Fetched {page.source_url}: {len(source.markdown):,} characters.")
-        elif source.markdown:
+        tree, result = harvest_entry(page, deadline=time.monotonic() + FETCH_NOW_SECONDS)
+        rows = HarvestedSource.objects.in_bulk([item.url for item in tree], field_name="url")
+        source = rows.get(page.source_url)
+        characters = sum(row.characters for row in rows.values())
+        not_fetched = result.counts["failed"] + result.counts["blocked"] + result.counts["error"]
+        notes = []
+        if len(tree) > 1:
+            notes.append(f"{len(tree)} pages")
+        if not_fetched:
+            notes.append(f"{not_fetched} could not be fetched")
+        if result.left:
+            notes.append(f"{result.left} left for the next scheduled fetch")
+        detail = f" ({', '.join(notes)})" if notes else ""
+        if source is not None and source.status == HarvestedSource.Status.OK:
+            messages.success(request, f"Fetched {page.source_url}: {characters:,} characters{detail}.")
+        elif source is not None and source.sections:
             messages.warning(request, f"{source.reason} The text fetched before is kept.")
         else:
-            messages.error(request, source.reason or "The page could not be fetched.")
+            messages.error(request, (source.reason if source else "") or "The page could not be fetched.")
         return redirect(edit_url)
     if request.method != "GET":
         return HttpResponseNotAllowed(["GET", "POST"])

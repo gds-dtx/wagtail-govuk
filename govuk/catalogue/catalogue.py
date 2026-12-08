@@ -51,6 +51,8 @@ class EntryRecord:
     source: dict
     version: str
     links: list[dict]
+    # An external source's other pages: [{path, title}].
+    parts: list[dict]
     has_pages: bool
     external_url: str
     position: int
@@ -220,8 +222,10 @@ def _entry(files, path: str, vocabularies: dict, *, position: int, warnings: lis
     source = raw["source"]
     if not isinstance(source, dict):
         raise _Skip("source must be a mapping")
-    source = {key: str(value) for key, value in source.items() if value is not None}
+    raw_parts = source.get("parts")
+    source = {key: str(value) for key, value in source.items() if value is not None and key != "parts"}
     source_type = source.get("type")
+    parts = _parts(raw_parts, source, path, warnings) if raw_parts is not None else []
     links = _links(raw.get("links"), layout)
     if source_type == "external":
         if not source.get("path", "").startswith("https://"):
@@ -270,10 +274,32 @@ def _entry(files, path: str, vocabularies: dict, *, position: int, warnings: lis
         source=source,
         version=str(raw.get("version") or "").strip() if layout == "tool" else "",
         links=links,
+        parts=parts,
         has_pages=has_pages,
         external_url="" if has_pages else source["path"],
         position=position,
     )
+
+
+def _parts(value, source: dict, path: str, warnings: list[str]) -> list[dict]:
+    """An external source's parts; a bad one is left out with a warning."""
+    if source.get("type") != "external":
+        warnings.append(f"{path}: only an external source has parts; they are ignored")
+        return []
+    if not isinstance(value, list):
+        warnings.append(f"{path}: source parts must be a list; they are ignored")
+        return []
+    parts, seen = [], {source.get("path", "")}
+    for number, item in enumerate(value, start=1):
+        address = str(item.get("path") or "").strip() if isinstance(item, dict) else ""
+        if not address.startswith("https://"):
+            warnings.append(f"{path}: source part {number} needs an https:// path; left out")
+        elif address in seen:
+            warnings.append(f"{path}: source part {number} repeats {address}; left out")
+        else:
+            seen.add(address)
+            parts.append({"path": address, "title": str(item.get("title") or "").strip()})
+    return parts
 
 
 def _links(value, layout: str) -> list[dict]:

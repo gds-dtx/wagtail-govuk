@@ -229,6 +229,13 @@ class _Exporter:
                 "name": page.source_name or urlsplit(page.source_url).netloc,
                 "path": page.source_url,
             }
+            parts = [
+                {"path": block.value["url"], **({"title": block.value["title"]} if block.value["title"] else {})}
+                for block in getattr(page, "source_parts", None) or []
+                if block.value["url"]
+            ]
+            if parts:
+                data["source"]["parts"] = parts
         else:
             directory = f"content/{page.slug}"
             data["source"] = {"type": "hosted", "name": self._site_name(), "path": directory}

@@ -1,10 +1,15 @@
 {% extends "wagtailadmin/generic/base.html" %}
-{% load i18n %}
+{% load i18n static %}
 {% block main_content %}
-    {% if result %}
+    {% if running %}
+        <section class="w-mb-10" aria-labelledby="catalogue-import-job">
+            <h2 class="w-h3 w-mb-2" id="catalogue-import-job">{% trans "Importing" %}</h2>
+            {% include "wagtailadmin/jobs/progress.html" %}
+        </section>
+    {% elif result %}
         <section class="w-mb-10" aria-labelledby="catalogue-import-result">
-            <h2 class="w-h3 w-mb-2" id="catalogue-import-result">{% trans "Imported" %}</h2>
-            <p class="w-mb-4">{{ result.summary }}</p>
+            <h2 class="w-h3 w-mb-2" id="catalogue-import-result">{% if job.state == "stopped" %}{% trans "Stopped" %}{% else %}{% trans "Imported" %}{% endif %}</h2>
+            <p class="w-mb-4">{% if job.state == "stopped" %}{{ job.message }} {% endif %}{{ result.summary }}{% if job.finished_at %} {{ job.finished_at|date:"j F Y, H:i" }}.{% endif %}</p>
             {% if result.warnings %}
                 <h3 class="w-h5 w-mb-2">{% trans "Warnings" %}</h3>
                 <ul class="w-mb-4">
@@ -19,6 +24,7 @@
             <p>{% trans "Nothing was imported." %} {{ error }}</p>
         </div>
     {% endif %}
+    {% if not running %}
     <section aria-labelledby="catalogue-import-form">
         <h2 class="w-h3 w-mb-2" id="catalogue-import-form">{% trans "Import" %}</h2>
         <p class="help w-mb-4">
@@ -49,4 +55,10 @@
             </div>
         </form>
     </section>
+    {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="{% static 'govuk/js/admin-jobs.js' %}" defer></script>
 {% endblock %}

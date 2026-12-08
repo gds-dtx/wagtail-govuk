@@ -95,6 +95,9 @@ class IndexedChunk(models.Model):
     heading_path = models.CharField(max_length=500, blank=True)
     # Only where the page gives headings stable ids (the catalogue's pages do).
     anchor = models.CharField(max_length=200, blank=True)
+    # Where an external entry's section is published, when not at the entry's own source.
+    url = models.URLField(max_length=500, blank=True)
+    page_title = models.CharField(max_length=255, blank=True)
     text = models.TextField()
     # Set on save without calling the model; ``embed_content_index`` makes the vector.
     embedding_hash = models.CharField(max_length=64, blank=True, db_index=True)
@@ -128,8 +131,13 @@ class HarvestedSource(models.Model):
     http_status = models.PositiveSmallIntegerField(null=True, blank=True)
     fetched_url = models.URLField(max_length=500, blank=True)
     title = models.CharField(max_length=255, blank=True)
-    markdown = models.TextField(blank=True)
+    # [{url, title, markdown}]: one per address (a multi-part guide has several).
+    sections = models.JSONField(default=list, blank=True)
+    # [{url, title}]: the pages GOV.UK puts under this one, fetched in turn.
+    children = models.JSONField(default=list, blank=True)
     content_hash = models.CharField(max_length=64, blank=True)
+    # The ``sources.HARVEST_VERSION`` it was read under; an older one is read again in full.
+    harvest_version = models.PositiveSmallIntegerField(default=0)
     # For conditional requests.
     etag = models.CharField(max_length=200, blank=True)
     last_modified = models.CharField(max_length=100, blank=True)
@@ -144,6 +152,16 @@ class HarvestedSource(models.Model):
 
     def __str__(self) -> str:
         return self.url
+
+    @property
+    def markdown(self) -> str:
+        from govuk.content_index.sources import sections_markdown
+
+        return sections_markdown(self.sections or [])
+
+    @property
+    def characters(self) -> int:
+        return sum(len(section.get("markdown") or "") for section in self.sections or [])
 
 
 class ContentEmbedding(models.Model):
