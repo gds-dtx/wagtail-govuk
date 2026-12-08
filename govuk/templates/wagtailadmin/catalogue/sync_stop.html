@@ -1,0 +1,18 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load i18n %}
+{% block main_content %}
+    <section aria-labelledby="catalogue-sync-stop">
+        <h2 class="w-h3 w-mb-2" id="catalogue-sync-stop">{% blocktrans with repository=sync.repository %}Stop syncing from {{ repository }}?{% endblocktrans %}</h2>
+        <p class="w-mb-4">
+            {% blocktrans count groups=group_count %}This deletes {{ groups }} group{% plural %}This deletes {{ groups }} groups{% endblocktrans %},
+            {% blocktrans count entries=entry_count %}{{ entries }} entry{% plural %}{{ entries }} entries{% endblocktrans %}
+            {% blocktrans count pages=page_count %}and the pages within them: {{ pages }} page in all.{% plural %}and the pages within them: {{ pages }} pages in all.{% endblocktrans %}
+        </p>
+        <p class="help w-mb-6">{% trans "The repo keeps their history. The types, scopes and professions stay, and can be edited again, as can this page's own content pages." %}</p>
+        <form method="post" class="w-flex w-gap-3">
+            {% csrf_token %}
+            <button class="button no" type="submit">{% trans "Stop syncing and delete them" %}</button>
+            <a class="button button-secondary" href="{{ sync_url }}">{% trans "Cancel" %}</a>
+        </form>
+    </section>
+{% endblock %}

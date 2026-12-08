@@ -6,6 +6,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from wagtail.contrib.redirects.models import Redirect
 from wagtail.models import Page, Revision, Site
 
@@ -355,7 +356,7 @@ class CommandTests(SyncTestCase):
 
     def test_a_running_import_is_left_to_finish(self):
         import_job.start(self.page, catalogue_files())
-        with self.assertRaisesMessage(CommandError, "an import of this catalogue is running"):
+        with self.assertRaisesMessage(CommandError, "not synced while 'Import a catalogue' is running"):
             self.run_command()
 
     def test_nothing_to_sync_is_not_an_error(self):
@@ -389,3 +390,138 @@ class SyncJobTests(SyncTestCase):
         self.assertContains(response, "The sync failed: example/catalogue is unavailable")
         self.sync_row.refresh_from_db()
         self.assertIn("unavailable", self.sync_row.error)
+
+
+class AdminTestCase(SyncTestCase):
+    def setUp(self):
+        super().setUp()
+        self.admin = get_user_model().objects.create_superuser("admin", "admin@example.com", "pw")
+        self.client.force_login(self.admin)
+        self.sync_url = reverse("govuk_catalogue_sync", args=[self.page.pk])
+
+    def patched(self):
+        return mock.patch.object(sync_module, "GitHub", return_value=self.github)
+
+
+class ReadOnlyTests(AdminTestCase):
+    def setUp(self):
+        super().setUp()
+        self.sync()
+
+    def test_synced_pages_can_only_be_viewed_even_by_a_superuser(self):
+        for page in (
+            ContentEntryPolicyPage.objects.get(slug="hosted-policy"),
+            ContentGroupPage.objects.get(slug="rules"),
+            ContentRequirementPage.objects.get(slug="first-point"),
+        ):
+            with self.subTest(page=page.slug):
+                perms = Page.objects.get(pk=page.pk).permissions_for_user(self.admin)
+                self.assertTrue(perms.can_edit())  # opens, read-only under the lock
+                for action in ("can_delete", "can_move", "can_copy", "can_unpublish", "can_publish", "can_add_subpage"):
+                    self.assertFalse(getattr(perms, action)(), action)
+                self.assertTrue(perms.page_locked())
+
+    def test_the_edit_view_says_where_to_change_it_and_is_locked(self):
+        page = ContentEntryPolicyPage.objects.get(slug="hosted-policy")
+        url = reverse("wagtailadmin_pages:edit", args=[page.pk])
+        response = self.client.get(url)
+        self.assertContains(response, "This page is synced from")
+        # The view refuses to save a page locked for its user.
+        self.assertTrue(response.context["view"].locked_for_user)
+
+    def test_entries_and_groups_cannot_be_added_but_content_pages_can(self):
+        from govuk.models import ContentPage
+
+        self.assertFalse(ContentEntryPolicyPage.can_create_at(self.page))
+        self.assertFalse(ContentGroupPage.can_create_at(self.page))
+        self.assertTrue(ContentPage.can_create_at(self.page))
+        self.assertTrue(self.page.permissions_for_user(self.admin).can_add_subpage())
+        self.assertFalse(ContentRequirementPage.can_create_at(ContentEntryRequirementsPage.objects.get(slug="hosted-standard")))
+
+    def test_the_vocabularies_are_read_only(self):
+        product = CatalogueType.objects.get(key="product")
+        url = reverse("wagtailsnippets_govuk_cataloguetype:edit", args=[product.pk])
+        self.assertNotEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.get(reverse("wagtailsnippets_govuk_cataloguetype:list")).status_code, 200)
+
+    def test_the_import_goes_to_the_sync_instead(self):
+        response = self.client.get(reverse("govuk_catalogue_import", args=[self.page.pk]))
+        self.assertRedirects(response, self.sync_url, fetch_redirect_response=False)
+
+    def test_the_page_import_will_not_write_into_it(self):
+        from govuk.page_import_export import _find_or_create_page
+
+        for slug, parent in (("hosted-policy", self.page), ("new-entry", self.page)):
+            with self.subTest(slug=slug), self.assertRaises(PermissionError):
+                _find_or_create_page(
+                    slug=slug,
+                    model_class=ContentEntryPolicyPage,
+                    parent_page=parent,
+                    site_root=self.site.root_page,
+                    user=self.admin,
+                )
+
+    def test_the_main_page_shows_the_sync(self):
+        response = self.client.get(reverse("wagtailadmin_pages:edit", args=[self.page.pk]))
+        self.assertContains(response, f'href="https://github.com/{CATALOGUE_REPOSITORY}"')
+        self.assertContains(response, "Sync now or stop syncing")
+        self.assertNotContains(response, "Import a catalogue</a>")
+
+
+class StartSyncingTests(AdminTestCase):
+    def setUp(self):
+        super().setUp()
+        self.sync_row.delete()
+
+    def test_a_page_with_no_entries_starts_syncing(self):
+        with self.patched():
+            response = self.client.post(self.sync_url, {"repository": CATALOGUE_REPOSITORY, "branch": ""})
+            self.assertRedirects(response, self.sync_url, fetch_redirect_response=False)
+            row = CatalogueSync.objects.get(main_page=self.page)
+            self.assertEqual((row.repository, row.branch), (CATALOGUE_REPOSITORY, "main"))
+            run_admin_job(self.client, AdminJob.objects.get(kind=AdminJob.Kind.CATALOGUE_SYNC))
+        self.assertTrue(Page.objects.filter(slug="hosted-standard").exists())
+
+    def test_a_page_with_entries_cannot(self):
+        import_fixture(self.page)
+        response = self.client.get(self.sync_url)
+        self.assertContains(response, "already has groups or entries")
+        self.client.post(self.sync_url, {"repository": CATALOGUE_REPOSITORY})
+        self.assertFalse(CatalogueSync.objects.exists())
+
+    def test_a_repo_that_cannot_be_reached_is_said_so(self):
+        self.github.failing.add(CATALOGUE_REPOSITORY)
+        with self.patched():
+            response = self.client.post(self.sync_url, {"repository": CATALOGUE_REPOSITORY})
+        self.assertContains(response, "example/catalogue is unavailable")
+        self.assertFalse(CatalogueSync.objects.exists())
+
+
+class SyncNowAndStopTests(AdminTestCase):
+    def setUp(self):
+        super().setUp()
+        self.sync()
+
+    def test_sync_now_runs_in_full(self):
+        with self.patched():
+            self.client.post(self.sync_url)
+            job = AdminJob.objects.filter(kind=AdminJob.Kind.CATALOGUE_SYNC).latest("pk")
+            self.assertTrue(job.options["force"])
+            response = run_admin_job(self.client, job)
+        self.assertContains(response, "Synced aaaaaaa.")
+
+    def test_stop_syncing_deletes_what_it_made_and_keeps_the_rest(self):
+        from govuk.models import ContentPage
+
+        own = self.page.add_child(instance=ContentPage(title="About", slug="about"))
+        stop_url = reverse("govuk_catalogue_sync_stop", args=[self.page.pk])
+        self.assertContains(self.client.get(stop_url), "This deletes 3 groups")
+        self.client.post(stop_url)
+        response = run_admin_job(self.client, AdminJob.objects.get(kind=AdminJob.Kind.CATALOGUE_UNSYNC))
+        self.assertContains(response, "Stopped syncing.")
+        self.assertFalse(CatalogueSync.objects.exists())
+        self.assertEqual(list(Page.objects.child_of(self.page).values_list("pk", flat=True)), [own.pk])
+        self.assertTrue(CatalogueType.objects.filter(key="product").exists())
+        product = CatalogueType.objects.get(key="product")
+        url = reverse("wagtailsnippets_govuk_cataloguetype:edit", args=[product.pk])
+        self.assertEqual(self.client.get(url).status_code, 200)

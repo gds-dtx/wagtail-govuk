@@ -30,7 +30,7 @@ class Command(BaseCommand):
         for row in rows:
             job = sync_job.start(row.main_page, force=options["force"])
             if job.kind != sync_job.KEY:
-                failed.append(f"{row.repository}: an import of this catalogue is running")
+                failed.append(f"{row.repository}: not synced while '{job.get_kind_display()}' is running")
                 continue
             job = self._run(job)
             level, text = sync_job.outcome(job) if job.state == AdminJob.State.DONE else ("error", job.message)

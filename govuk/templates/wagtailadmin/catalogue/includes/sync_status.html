@@ -1,0 +1,20 @@
+{% load i18n %}
+{# Needs sync, a CatalogueSync. #}
+<p class="w-mb-4">
+    {% if sync.last_success_at %}
+        {% blocktrans with when=sync.last_success_at|date:"j F Y, H:i" %}Last synced {{ when }}{% endblocktrans %}{% if sync.commit %}, {% trans "at" %} <a href="{{ sync.commit_url }}">{{ sync.commit|slice:":7" }}</a>{% endif %}.
+        {% if sync.counts %}
+            {% blocktrans with created=sync.counts.created|default:0 updated=sync.counts.updated|default:0 deleted=sync.counts.deleted|default:0 unchanged=sync.counts.unchanged|default:0 %}{{ created }} pages created, {{ updated }} updated, {{ deleted }} deleted; {{ unchanged }} entries unchanged.{% endblocktrans %}
+        {% endif %}
+    {% else %}
+        {% trans "Not synced yet." %}
+    {% endif %}
+</p>
+{% if sync.counts.kept %}
+    <div class="help-block help-warning w-mb-4"><p>{% blocktrans count kept=sync.counts.kept %}{{ kept }} entry could not be synced and is kept as last synced.{% plural %}{{ kept }} entries could not be synced and are kept as last synced.{% endblocktrans %}</p></div>
+{% endif %}
+{% if sync.error %}
+    <div class="help-block help-critical w-mb-4" role="alert">
+        <p>{% blocktrans with when=sync.last_attempt_at|date:"j F Y, H:i" %}The sync at {{ when }} failed, and nothing was changed:{% endblocktrans %} {{ sync.error }}</p>
+    </div>
+{% endif %}

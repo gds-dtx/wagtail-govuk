@@ -1,12 +1,20 @@
 {% load i18n %}
-{% if import_url %}
+{% if sync %}
+    <p class="w-mb-2">{% trans "Synced from" %} <a href="https://github.com/{{ sync.repository }}">{{ sync.repository }}</a>{% if sync.branch %} ({{ sync.branch }}){% endif %}.</p>
+    {% include "wagtailadmin/catalogue/includes/sync_status.html" %}
+    <div class="w-flex w-gap-3 w-flex-wrap">
+        <a class="button button-secondary" href="{{ sync_url }}">{% trans "Sync now or stop syncing" %}</a>
+        <a class="button button-secondary" href="{{ export_url }}" download>{% trans "Export (zip)" %}</a>
+    </div>
+{% elif import_url %}
     <p class="help w-mb-4">
-        {% trans "Import a catalogue in the catalogue repo's format to create its groups, entries and their pages beneath this page, or export them in that format." %}
+        {% trans "Import a catalogue in the catalogue repo's format to create its groups, entries and their pages beneath this page, or export them in that format. Or sync this page from a repo, so it always holds exactly what the repo has." %}
     </p>
     <div class="w-flex w-gap-3 w-flex-wrap">
         <a class="button button-secondary" href="{{ import_url }}">{% trans "Import a catalogue" %}</a>
         <a class="button button-secondary" href="{{ export_url }}" download>{% trans "Export (zip)" %}</a>
+        <a class="button button-secondary" href="{{ sync_url }}">{% trans "Sync from a repository" %}</a>
     </div>
 {% else %}
-    <p class="help">{% trans "Save the page to import a catalogue beneath it." %}</p>
+    <p class="help">{% trans "Save the page to import a catalogue beneath it, or to sync it from a repository." %}</p>
 {% endif %}

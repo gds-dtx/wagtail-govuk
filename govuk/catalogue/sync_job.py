@@ -18,6 +18,7 @@ from .catalogue import read_catalogue
 from .import_job import can_run, lane
 
 KEY = AdminJob.Kind.CATALOGUE_SYNC
+STOP_KEY = AdminJob.Kind.CATALOGUE_UNSYNC
 
 
 def start(main_page, *, force: bool = False, user=None) -> AdminJob:
@@ -36,7 +37,8 @@ def _github(context: dict):
 
 
 def _syncer(job: AdminJob, row, files, context: dict):
-    syncer = sync.syncer_for(row, files, commit=job.cursor["commit"], github=_github(context), user=job.started_by)
+    # No user: an editor's own permissions on synced pages are read-only.
+    syncer = sync.syncer_for(row, files, commit=job.cursor["commit"], github=_github(context))
     state = job.cursor.get("syncer")
     return syncer.restore(state) if state else syncer
 
@@ -139,7 +141,7 @@ def _messages(job: AdminJob) -> list[tuple[str, str]]:
 
 
 def home_url(job: AdminJob) -> str:
-    return reverse("wagtailadmin_pages:edit", args=[job.target_page_id])
+    return reverse("govuk_catalogue_sync", args=[job.target_page_id])
 
 
 admin_jobs.register(
@@ -159,5 +161,62 @@ admin_jobs.register(
         home_url=home_url,
         finish=_finish,
         finished_messages=_messages,
+    )
+)
+
+
+# -- stop syncing: delete what the sync made, then the sync ------------------------
+
+
+def start_stop(main_page, *, user=None) -> AdminJob:
+    return admin_jobs.start(STOP_KEY, user, lane=lane(main_page), target_page=main_page)
+
+
+def synced_pages(main_page):
+    from wagtail.models import Page
+
+    from govuk.models import ContentGroupPage, entry_page_models
+
+    return Page.objects.child_of(main_page).type(ContentGroupPage, *entry_page_models())
+
+
+def _begin_delete(job: AdminJob) -> None:
+    job.total = synced_pages(job.target_page).count()
+
+
+def _delete(job: AdminJob, deadline: float, context: dict) -> bool:
+    from wagtail.models import Page
+
+    first = True
+    while first or time.monotonic() < deadline:
+        page = synced_pages(job.target_page).first()
+        if page is None:
+            # Its vocabularies stay, and unlock with it.
+            CatalogueSync.objects.filter(main_page_id=job.target_page_id).delete()
+            return True
+        admin_jobs.add(job, {"deleted": Page.objects.descendant_of(page, inclusive=True).count()})
+        page.delete()
+        job.done += 1
+        first = False
+    return False
+
+
+def _stop_messages(job: AdminJob) -> list[tuple[str, str]]:
+    if job.state != AdminJob.State.DONE:
+        return []
+    return [("success", f"Stopped syncing. {job.counts.get('deleted', 0)} pages deleted.")]
+
+
+admin_jobs.register(
+    JobKind(
+        key=STOP_KEY,
+        phases=["delete"],
+        run={"delete": _delete},
+        begin={"delete": _begin_delete},
+        labels={"delete": ("Deleting", "groups and entries")},
+        enabled=catalogue_enabled,
+        can_run=can_run,
+        home_url=home_url,
+        finished_messages=_stop_messages,
     )
 )

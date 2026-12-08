@@ -11,6 +11,7 @@ from django.db.models import Q
 from django.forms import CheckboxSelectMultiple, RadioSelect, Select
 from django.http import Http404, HttpResponseRedirect
 from django.urls import reverse
+from django.utils.html import format_html
 from modelcluster.contrib.taggit import ClusterTaggableManager
 from modelcluster.fields import ParentalManyToManyField
 from wagtail import blocks
@@ -18,7 +19,8 @@ from wagtail.admin.forms import WagtailAdminPageForm
 from wagtail.admin.panels import FieldPanel, MultiFieldPanel, Panel
 from wagtail.contrib.routable_page.models import RoutablePageMixin, path
 from wagtail.fields import StreamField
-from wagtail.models import Page
+from wagtail.locks import BaseLock
+from wagtail.models import Page, PagePermissionTester
 
 from govuk.catalogue import presentation
 from govuk.features import catalogue_enabled
@@ -151,6 +153,73 @@ class CatalogueFlagMixin:
         return super().serve(request, *args, **kwargs)
 
 
+def sync_over(page):
+    """The sync of the main page that is ``page`` or holds it, or None."""
+    from .sync import CatalogueSync
+
+    for row in CatalogueSync.objects.select_related("main_page"):
+        if page.path.startswith(row.main_page.path):
+            return row
+    return None
+
+
+class RepositoryLock(BaseLock):
+    """A synced page changes in its repo, so no one can change it here."""
+
+    def __init__(self, page, row):
+        super().__init__(page)
+        self.row = row
+
+    def for_user(self, user):
+        return True
+
+    def get_message(self, user):
+        return format_html(
+            'This page is synced from <a href="{}">{}</a>. Change it there; the next sync brings it here.',
+            f"https://github.com/{self.row.repository}",
+            self.row.repository,
+        )
+
+    def get_locked_by(self, user):
+        return "Synced from GitHub"
+
+    def get_description(self, user):
+        return f"No one can change it here while its catalogue syncs from {self.row.repository}"
+
+
+class _SyncedPagePermissions(PagePermissionTester):
+    """Viewing only. Editing stays allowed so the edit view opens, read-only under the lock."""
+
+    def _no(self, *args, **kwargs):
+        return False
+
+    can_add_subpage = can_delete = can_unpublish = can_publish = can_submit_for_moderation = _no
+    can_set_view_restrictions = can_unschedule = can_lock = can_unlock = can_publish_subpage = _no
+    can_reorder_children = can_move = can_copy = can_move_to = can_copy_to = _no
+
+
+class RepositoryManagedMixin:
+    """Groups, entries and their pages: made and changed only by the sync while their main page has one."""
+
+    @classmethod
+    def can_create_at(cls, parent):
+        return super().can_create_at(parent) and sync_over(parent) is None
+
+    def synced_from(self):
+        if not hasattr(self, "_synced_from"):
+            self._synced_from = sync_over(self) if self.pk else None
+        return self._synced_from
+
+    def get_lock(self):
+        row = self.synced_from()
+        return RepositoryLock(self, row) if row else super().get_lock()
+
+    def permissions_for_user(self, user):
+        if self.synced_from():
+            return _SyncedPagePermissions(user, self)
+        return super().permissions_for_user(user)
+
+
 class CatalogueToolsPanel(Panel):
     class BoundPanel(Panel.BoundPanel):
         template_name = "wagtailadmin/catalogue/tools_panel.html"
@@ -160,8 +229,12 @@ class CatalogueToolsPanel(Panel):
             page = self.instance
             context["page"] = page
             if page and page.pk:
+                from .sync import CatalogueSync
+
                 context["import_url"] = reverse("govuk_catalogue_import", args=[page.pk])
                 context["export_url"] = reverse("govuk_catalogue_export", args=[page.pk])
+                context["sync_url"] = reverse("govuk_catalogue_sync", args=[page.pk])
+                context["sync"] = CatalogueSync.objects.filter(main_page_id=page.pk).first()
             return context
 
 
@@ -206,7 +279,7 @@ class ContentMainPage(
 
     content_panels = base_content_panels() + [
         FieldPanel("all_content_location", widget=RadioSelect),
-        CatalogueToolsPanel(heading="Catalogue import and export"),
+        CatalogueToolsPanel(heading="Catalogue import, export and sync"),
     ]
     settings_panels = content_settings_panels()
 
@@ -258,7 +331,7 @@ class ContentMainPage(
         return presentation.live_entries(Page.objects.descendant_of(self))
 
 
-class ContentGroupPage(CatalogueFlagMixin, Page):
+class ContentGroupPage(RepositoryManagedMixin, CatalogueFlagMixin, Page):
     description = models.TextField(
         blank=True, help_text="Shown under the heading and on the group's card."
     )
@@ -322,7 +395,7 @@ class ContentEntryPageForm(WagtailAdminPageForm):
         self.fields["groups"].queryset = groups
 
 
-class ContentEntryPage(CatalogueFlagMixin, Page):
+class ContentEntryPage(RepositoryManagedMixin, CatalogueFlagMixin, Page):
     layout: str = ""
     # False on the generic and external pages, which take any type.
     type_follows_layout = True
@@ -650,7 +723,7 @@ class ContentEntryExternalPage(ContentEntryPage):
         return HttpResponseRedirect(self.source_url)
 
 
-class ContentEntrySubPage(CatalogueFlagMixin, Page):
+class ContentEntrySubPage(RepositoryManagedMixin, CatalogueFlagMixin, Page):
     body = StreamField(CatalogueBodyBlock(), blank=True, use_json_field=True)
 
     # The repo file it was made from: a sync matches the page by it, wherever the file moves.

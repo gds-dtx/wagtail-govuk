@@ -28,6 +28,7 @@ from govuk.models import (
     GovukTag,
 )
 from govuk.models.blocks import CARD_ROW_BLOCK_TYPE
+from govuk.models.catalogue.pages import RepositoryManagedMixin, sync_over
 from govuk.utils import row_id_from_text
 
 PAGE_EXPORT_FORMAT = "govuk-page-import-export/v1"
@@ -1737,6 +1738,10 @@ def _find_or_create_page(*, slug: str, model_class, parent_page: Page, site_root
             raise PermissionError(
                 f"You do not have permission to create pages under '{parent_page.title}'."
             )
+        if issubclass(model_class, RepositoryManagedMixin) and sync_over(parent_page):
+            raise PermissionError(
+                f"'{parent_page.title}' syncs its catalogue from a repository, so its catalogue pages are not imported."
+            )
         # max_count is the admin's rule, enforced by can_create_at, and the
         # import is not the admin. A second framework main page under another
         # slug would leave two, and the navigation, the role routes and the
@@ -1772,6 +1777,8 @@ def _find_or_create_page(*, slug: str, model_class, parent_page: Page, site_root
         )
     if not specific_existing.permissions_for_user(user).can_edit():
         raise PermissionError(f"You do not have permission to edit '{slug}'.")
+    if isinstance(specific_existing, RepositoryManagedMixin) and specific_existing.synced_from():
+        raise PermissionError(f"'{slug}' syncs from a repository; change it there.")
 
     current_parent = specific_existing.get_parent()
     if specific_existing.pk != site_root.pk and current_parent.pk != parent_page.pk:

@@ -93,7 +93,7 @@ def check_can_sync(main_page) -> None:
 
 
 class _Syncer(_Importer):
-    def __init__(self, main_page, files, *, repository, github, hashes, user=None):
+    def __init__(self, main_page, files, *, repository, github, hashes):
         super().__init__(
             main_page,
             files,
@@ -101,7 +101,7 @@ class _Syncer(_Importer):
             fetch=self._fetch,
             publish=True,
             update_existing=True,
-            user=user,
+            user=None,
         )
         self.github = github
         self.hashes = dict(hashes)
@@ -452,7 +452,7 @@ class SyncResult:
         return text + (f" {self.kept} entries kept as last synced." if self.kept else "")
 
 
-def syncer_for(sync, files, *, commit: str, github, user=None) -> _Syncer:
+def syncer_for(sync, files, *, commit: str, github) -> _Syncer:
     hashes = sync.entry_hashes if sync.sync_version == version() else {}
     return _Syncer(
         sync.main_page.specific,
@@ -460,7 +460,6 @@ def syncer_for(sync, files, *, commit: str, github, user=None) -> _Syncer:
         repository=catalogue_ref(sync).at(commit),
         github=github,
         hashes=hashes,
-        user=user,
     )
 
 
@@ -497,7 +496,7 @@ def record_failure(sync, message: str) -> None:
     sync.save(update_fields=["last_attempt_at", "error"])
 
 
-def sync_catalogue(main_page, *, github=None, force: bool = False, user=None) -> SyncResult:
+def sync_catalogue(main_page, *, github=None, force: bool = False) -> SyncResult:
     """The whole sync in one go; the admin job does the same in steps."""
     from govuk.models import CatalogueSync
 
@@ -510,7 +509,7 @@ def sync_catalogue(main_page, *, github=None, force: bool = False, user=None) ->
             return record_up_to_date(sync, commit)
         commit, files = github(catalogue_ref(sync))
         catalogue = read_catalogue(files, include_drafts=True)
-        syncer = syncer_for(sync, files, commit=commit, github=github, user=user)
+        syncer = syncer_for(sync, files, commit=commit, github=github)
         syncer.begin(catalogue)
         for record in catalogue.entries:
             syncer.import_entry(record)
