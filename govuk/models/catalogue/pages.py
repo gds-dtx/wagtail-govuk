@@ -62,6 +62,15 @@ def without_catalogue_pages(queryset):
     return queryset.not_type(*catalogue_page_models())
 
 
+def without_withdrawn_entries(queryset, path_field: str = "path"):
+    """Drop withdrawn entries and the pages within them: still served, but not listed or searched."""
+    within = Q()
+    for model in entry_page_models():
+        for tree_path in model.objects.filter(withdrawn=True).values_list("path", flat=True):
+            within |= Q(**{f"{path_field}__startswith": tree_path})
+    return queryset.exclude(within) if within else queryset
+
+
 def catalogue_page_models() -> tuple:
     return (
         ContentMainPage,
@@ -329,7 +338,7 @@ class ContentEntryPage(CatalogueFlagMixin, Page):
         help_text="Listed first in its section, with a starred corner on its card.",
     )
     withdrawn = models.BooleanField(
-        default=False, help_text="Still listed, with a withdrawn notice."
+        default=False, help_text="Its page stays, with a withdrawn notice, but it is not listed or searched."
     )
     groups = ParentalManyToManyField(
         "govuk.ContentGroupPage",

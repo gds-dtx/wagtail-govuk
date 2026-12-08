@@ -45,6 +45,7 @@ from .catalogue import (
     catalogue_type_labels,
     entry_page_models,
     without_catalogue_pages,
+    without_withdrawn_entries,
 )
 from .constants import (
     DEFAULT_JWT_LIFETIME,
@@ -285,4 +286,5 @@ __all__ = [
     "site_wide_changelog",
     "without_framework_pages",
     "without_catalogue_pages",
+    "without_withdrawn_entries",
 ]

@@ -47,6 +47,7 @@ from govuk.models import (
     ContentEmbedding,
     ContentEntryExternalPage,
     ContentEntryPolicyPage,
+    ContentEntryRequirementsPage,
     ContentPage,
     FrameworkSkillsPage,
     GovukSkill,
@@ -338,6 +339,15 @@ class SearchScopeTests(TestCase):
         titles = self._titles()
         self.assertIn("Hosted elsewhere", titles)
         self.assertNotIn("Hosted notes", titles)
+
+    def test_a_withdrawn_entry_is_found_by_its_address_but_not_searched(self):
+        entry = ContentEntryRequirementsPage.objects.get(slug="hosted-standard")
+        entry.withdrawn = True
+        entry.save_revision().publish()
+        indexer.rebuild()
+        self.assertNotIn("Hosted standard", self._titles())
+        self.assertNotIn("The first point", self._titles("first point"))
+        self.assertEqual(find_document(entry.get_url_parts()[2])[0].page_id, entry.pk)
 
     @override_settings(FEATURE_FLAGS={**FLAGS, "CATALOGUE": False})
     def test_without_the_catalogue_every_page_is_found(self):
