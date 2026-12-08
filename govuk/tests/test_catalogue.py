@@ -85,6 +85,12 @@ class PlacementTests(TestCase):
         self.assertIn(ContentGuidePage, ContentGuidePage.allowed_subpage_models())
         self.assertIn(ContentMainPage, apps.get_model("govuk.ContentPage").allowed_subpage_models())
 
+    def test_one_main_page_per_instance(self):
+        root = Site.objects.get(is_default_site=True).root_page
+        self.assertTrue(ContentMainPage.can_create_at(root))
+        make_content_main_page(root)
+        self.assertFalse(ContentMainPage.can_create_at(root))
+
     def test_an_entry_that_breaks_its_layouts_rules_is_invalid(self):
         scope = CatalogueScope.objects.create(key="public-sector", label="Public sector")
         policy = CatalogueType.objects.create(key="policy", label="Policy", layout="policy")

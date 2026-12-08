@@ -180,6 +180,8 @@ class ContentMainPage(
         "govuk.TagListingsPage",
         "govuk.FrameworkMainPage",
     ]
+    # Its vocabularies are instance-wide.
+    max_count = 1
     subpage_types = [
         "govuk.ContentGroupPage",
         *ENTRY_PAGE_TYPES,
