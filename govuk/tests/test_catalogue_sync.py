@@ -1,15 +1,19 @@
 """Syncing a content main page from its catalogue repo: the repo's catalogue, exactly, and only what changed."""
 
+from io import StringIO
 from unittest import mock
 
+from django.contrib.auth import get_user_model
+from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
 from wagtail.contrib.redirects.models import Redirect
 from wagtail.models import Page, Revision, Site
 
-from govuk.catalogue import sync as sync_module
+from govuk.catalogue import import_job, sync as sync_module, sync_job
 from govuk.catalogue.bundle import GuidanceSyncError
 from govuk.catalogue.sync import sync_catalogue
 from govuk.models import (
+    AdminJob,
     CatalogueSync,
     CatalogueType,
     ContentEntryGenericPage,
@@ -25,10 +29,12 @@ from govuk.tests.catalogue_helpers import (
     OTHER_COMMIT,
     FakeGitHub,
     _entry,
+    catalogue_files,
     catalogue_flags,
     import_fixture,
     make_content_main_page,
 )
+from govuk.tests.helpers import run_admin_job
 
 
 def _tree(main_page) -> list[tuple]:
@@ -321,3 +327,65 @@ class MainPageOrderTests(SyncTestCase):
         self.assertTrue(any("rename it" in warning for warning in self.sync_row.warnings))
 
 
+
+
+class CommandTests(SyncTestCase):
+    def run_command(self, *args):
+        out = StringIO()
+        with mock.patch.object(sync_module, "GitHub", return_value=self.github):
+            call_command("sync_content_catalogue", *args, stdout=out)
+        return out.getvalue()
+
+    def test_it_syncs_then_finds_nothing_new(self):
+        self.github.catalogue.pop("entries/broken-entry.yml")
+        self.assertIn("Synced aaaaaaa.", self.run_command())
+        self.assertTrue(Page.objects.filter(slug="hosted-standard").exists())
+        self.assertIn("Already up to date at aaaaaaa.", self.run_command())
+        self.assertIn("Synced aaaaaaa.", self.run_command("--force"))
+
+    def test_its_warnings_are_listed(self):
+        self.assertIn("- entries/broken-entry.yml", self.run_command())
+
+    def test_a_failed_sync_is_an_error(self):
+        self.github.failing.add(CATALOGUE_REPOSITORY)
+        with self.assertRaisesMessage(CommandError, "example/catalogue is unavailable"):
+            self.run_command()
+        job = AdminJob.objects.get(kind=AdminJob.Kind.CATALOGUE_SYNC)
+        self.assertEqual(job.state, AdminJob.State.DONE)
+
+    def test_a_running_import_is_left_to_finish(self):
+        import_job.start(self.page, catalogue_files())
+        with self.assertRaisesMessage(CommandError, "an import of this catalogue is running"):
+            self.run_command()
+
+    def test_nothing_to_sync_is_not_an_error(self):
+        self.sync_row.delete()
+        self.assertIn("No content main page syncs", self.run_command())
+        with override_settings(FEATURE_FLAGS=catalogue_flags(enabled=False)):
+            self.assertIn("The content catalogue is off", self.run_command())
+
+
+class SyncJobTests(SyncTestCase):
+    def setUp(self):
+        super().setUp()
+        self.admin = get_user_model().objects.create_superuser("admin", "admin@example.com", "pw")
+        self.client.force_login(self.admin)
+
+    def test_sync_now_runs_as_an_admin_job(self):
+        job = sync_job.start(self.page, user=self.admin)
+        with mock.patch.object(sync_module, "GitHub", return_value=self.github):
+            response = run_admin_job(self.client, job)
+        job.refresh_from_db()
+        self.assertEqual(job.state, AdminJob.State.DONE)
+        self.assertEqual(job.counts["created"], 19)
+        self.assertTrue(Page.objects.filter(slug="hosted-standard").exists())
+        self.assertContains(response, "Synced aaaaaaa.")
+
+    def test_a_failure_is_shown_and_recorded(self):
+        self.github.failing.add(CATALOGUE_REPOSITORY)
+        job = sync_job.start(self.page, user=self.admin)
+        with mock.patch.object(sync_module, "GitHub", return_value=self.github):
+            response = run_admin_job(self.client, job)
+        self.assertContains(response, "The sync failed: example/catalogue is unavailable")
+        self.sync_row.refresh_from_db()
+        self.assertIn("unavailable", self.sync_row.error)
