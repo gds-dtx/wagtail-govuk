@@ -461,6 +461,44 @@ class RenderTests(SimpleTestCase):
                 html = summary.render(text, links)
                 self.assertEqual(re.sub(r"<[^>]+>", "", html), words)
 
+    def test_a_part_named_again_after_its_page_goes(self):
+        links = {"d1": ("GOV.UK Service Manual", "/manual/"), "d1.1": ("Deciding how to host your service", "/host/")}
+        written = {
+            "Start with [d1.1] in [d1], which covers deciding how to host your service. It says": (
+                "Start with Deciding how to host your service in GOV.UK Service Manual. It says"
+            ),
+            "Start with [d1.1] in [d1], which covers choosing a hosting option.": (
+                "Start with Deciding how to host your service in GOV.UK Service Manual, "
+                "which covers choosing a hosting option."
+            ),
+        }
+        for text, words in written.items():
+            with self.subTest(text=text):
+                self.assertEqual(re.sub(r"<[^>]+>", "", summary.render(text, links)), words)
+
+    def test_a_part_is_given_its_page_once_in_each_paragraph(self):
+        links = {
+            "d1": ("GOV.UK Service Manual", "/manual/"),
+            "d1.1": ("Deciding how to host your service", "/host/"),
+            "d1.2": ("Using cloud", "/cloud/"),
+            "d2": ("Cloud guide", "/guide/"),
+        }
+        written = {
+            "Start with [d1.1]. It says": "Start with Deciding how to host your service in GOV.UK Service Manual. It says",
+            "[d1.1] and [d1.2] cover hosting.": (
+                "Deciding how to host your service and Using cloud in GOV.UK Service Manual cover hosting."
+            ),
+            "[d1] sets it out. [d1.1] explains": "GOV.UK Service Manual sets it out. Deciding how to host your service explains",
+            "Read [d1.1].\n\nThen [d1.2] and [d2].": (
+                "Read Deciding how to host your service in GOV.UK Service Manual.\n"
+                "Then Using cloud in GOV.UK Service Manual and Cloud guide."
+            ),
+            "Read [d1.7].": "Read.",
+        }
+        for text, words in written.items():
+            with self.subTest(text=text):
+                self.assertEqual(re.sub(r"<[^>]+>", "", summary.render(text, links)), words)
+
     def test_a_part_links_to_the_page_within_the_entry(self):
         links = {"d1": ("The GDS Way", "/gds/"), "d1.2": ("How to store credentials", "/gds/credentials/")}
         html = summary.render("Read [d1.2] in [d1].", links)

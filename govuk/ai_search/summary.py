@@ -32,6 +32,8 @@ TICKET_MAX_AGE = 10 * 60
 MAX_TOKENS = 6000
 MARKER = re.compile(r"\[(d\d{1,2}(?:\.\d{1,2})?)\]")
 ALLOWED_TAGS = {"p", "ul", "ol", "li", "strong", "em"}
+# The cache holds rendered HTML: bump when render() changes what it makes.
+RENDER_VERSION = 2
 
 OK, NONE, UNAVAILABLE = "ok", "none", "unavailable"
 
@@ -160,9 +162,12 @@ def _without_repeats(html: str, title: str) -> str:
     """Drop a title Claude repeats after its own link, despite being told not to."""
     name = r"(?:the\s+)?" + re.escape(escape(title))
     link_end = re.escape(f">{escape(title)}</a>")
+    # A part's link may be followed by its page's: "<a>Part</a> in <a>Page</a>, which covers part."
+    in_page = r"(?:\s+in\s+(?:the\s+)?<a [^>]*>[^<]*</a>)?"
+    verbs = r"(?:describes|covers|explains|sets\s+out|is\s+about|is)"
     # ", which describes GOV.UK Pay." / ", the GOV.UK Pay." / ", GOV.UK Pay."
     html = re.sub(
-        rf"({link_end}),\s*(?:(?:which|that)\s+(?:describes|covers|explains|is)\s+)?{name}(?=[.,;:])",
+        rf"({link_end}{in_page}),\s*(?:(?:which|that)\s+{verbs}\s+)?{name}(?=[.,;:])",
         r"\1",
         html,
         flags=re.IGNORECASE,
@@ -171,9 +176,31 @@ def _without_repeats(html: str, title: str) -> str:
     return re.sub(rf"({link_end})\s+(?:on\s+)?{name}\b", r"\1", html, flags=re.IGNORECASE)
 
 
+def _with_pages(text: str, links: dict[str, tuple[str, str]]) -> str:
+    """Name a part's page after it, in each paragraph that cites the part but not the page.
+
+    Claude is asked to, but often leaves it out when the part's title reads as a page of its own.
+    """
+    paragraphs = re.split(r"(\n\s*\n)", text)
+    for index, paragraph in enumerate(paragraphs):
+        cited = set(MARKER.findall(paragraph))
+        for page in dict.fromkeys(marker.split(".")[0] for marker in MARKER.findall(paragraph) if "." in marker):
+            if page in cited or page not in links:
+                continue
+            part = rf"\[{page}\.\d{{1,2}}\]"
+            # "[d1.1] and [d1.2]" are given their page once, after both.
+            run = re.compile(rf"{part}(?:(?:,\s*|\s+and\s+|,\s+and\s+){part})*")
+            match = next((m for m in run.finditer(paragraph) if MARKER.match(m.group(0)).group(1) in links), None)
+            if match is not None:
+                paragraph = f"{paragraph[: match.end()]} in [{page}]{paragraph[match.end() :]}"
+        paragraphs[index] = paragraph
+    return "".join(paragraphs)
+
+
 def render(text: str, links: dict[str, tuple[str, str]]) -> str:
     """Claude's text as safe HTML, each valid marker a link."""
-    html = MarkdownIt("commonmark", {"html": False}).render(str(text or ""))
+    text = _with_pages(str(text or ""), links)
+    html = MarkdownIt("commonmark", {"html": False}).render(text)
     html = nh3.clean(html, tags=ALLOWED_TAGS, attributes={})
 
     def link(match) -> str:
@@ -192,7 +219,7 @@ def render(text: str, links: dict[str, tuple[str, str]]) -> str:
 def _cache_key(data: dict, model: str, instructions: str) -> str:
     sources = repr([(card["t"], card.get("u"), card.get("a"), card.get("s")) for card in data["c"]])
     digest = hashlib.sha256(
-        f"{model}\n{prompts.PROMPT_VERSION}\n{instructions}\n{data['q']}\n{sources}".encode()
+        f"{model}\n{prompts.PROMPT_VERSION}\n{RENDER_VERSION}\n{instructions}\n{data['q']}\n{sources}".encode()
     ).hexdigest()
     return f"govuk-ask-summary:{digest}"
 
