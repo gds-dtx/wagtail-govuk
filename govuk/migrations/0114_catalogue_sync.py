@@ -31,7 +31,7 @@ class Migration(migrations.Migration):
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('repository', models.CharField(help_text='owner/name on GitHub.', max_length=200)),
-                ('branch', models.CharField(blank=True, help_text='Blank for the default branch.', max_length=100)),
+                ('branch', models.CharField(blank=True, help_text='Blank for main.', max_length=100)),
                 ('commit', models.CharField(blank=True, max_length=40)),
                 ('source_commits', models.JSONField(blank=True, default=dict)),
                 ('entry_hashes', models.JSONField(blank=True, default=dict)),

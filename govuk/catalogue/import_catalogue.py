@@ -45,12 +45,11 @@ class ImportResult:
     updated: int = 0
     skipped: int = 0
     warnings: list[str] = field(default_factory=list)
+    deleted: int = 0
 
     def summary(self) -> str:
-        text = (
-            f"{self.created} pages created, {self.updated} updated, "
-            f"{self.skipped} left as they were."
-        )
+        text = f"{self.created} pages created, {self.updated} updated, {self.skipped} left as they were"
+        text += f", {self.deleted} deleted." if self.deleted else "."
         if self.warnings:
             text += f" {len(self.warnings)} warning(s)."
         return text
@@ -233,7 +232,8 @@ class _Importer:
             pages[key] = page
         return pages
 
-    def entry(self, record, group_pages: dict):
+    @staticmethod
+    def _entry_model(record):
         from govuk import models
 
         layout_models = {
@@ -245,8 +245,12 @@ class _Importer:
             "generic": models.ContentEntryGenericPage,
         }
         model = layout_models.get(record.layout) if record.has_pages else None
-        model = model or models.ContentEntryExternalPage
+        return model or models.ContentEntryExternalPage
 
+    def entry(self, record, group_pages: dict):
+        from govuk import models
+
+        model = self._entry_model(record)
         page = self._existing(model, self.main_page, record.id)
         self.entry_pages[record.id] = page.pk if page is not None else None
         if page is not None and not self.update_existing:
@@ -524,6 +528,7 @@ class _Importer:
                 "updated": self.result.updated,
                 "skipped": self.result.skipped,
                 "warnings": self.result.warnings,
+                "deleted": self.result.deleted,
             },
         }
 

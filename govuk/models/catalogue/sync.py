@@ -10,7 +10,7 @@ class CatalogueSync(models.Model):
         "govuk.ContentMainPage", on_delete=models.CASCADE, related_name="catalogue_sync"
     )
     repository = models.CharField(max_length=200, help_text="owner/name on GitHub.")
-    branch = models.CharField(max_length=100, blank=True, help_text="Blank for the default branch.")
+    branch = models.CharField(max_length=100, blank=True, help_text="Blank for main.")
     commit = models.CharField(max_length=40, blank=True)
     # A repo-source entry's repo, as owner/name@ref, to its commit.
     source_commits = models.JSONField(default=dict, blank=True)
