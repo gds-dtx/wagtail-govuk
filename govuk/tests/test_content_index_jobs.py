@@ -138,7 +138,8 @@ class IndexJobTests(TestCase):
         with mock.patch.dict(admin_jobs.kind_of(job).run, {"rebuild": failing}):
             job = admin_jobs.step(job)
         self.assertEqual(job.state, AdminJob.State.STOPPED)
-        self.assertEqual(job.message, "Stopped by an error: the database went away")
+        self.assertEqual(job.message, f"Stopped by an error. The site's logs have the details (job {job.pk}).")
+        self.assertNotIn("database", admin_jobs.progress(job)["message"])
         self.assertIsNone(job.lease_until)
 
     def test_the_state_counts_what_needs_attention(self):

@@ -167,10 +167,10 @@ def step(job: AdminJob, **context) -> AdminJob:
                 _finish(job, kind)
             else:
                 _begin_phase(job, kind)
-    except Exception as exc:
+    except Exception:
         logger.exception("An admin job step failed", extra={"job": job.pk, "kind": job.kind})
         job.state, job.finished_at, job.payload = AdminJob.State.STOPPED, timezone.now(), None
-        job.message = f"Stopped by an error: {exc}"[:500]
+        job.message = f"Stopped by an error. The site's logs have the details (job {job.pk})."
     job.stepped_at, job.lease_until = timezone.now(), None
     job.save()
     return job
