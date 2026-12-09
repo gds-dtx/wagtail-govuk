@@ -28,6 +28,7 @@ from govuk.models import (
     catalogue_type_labels,
     without_catalogue_pages,
     without_framework_pages,
+    without_withdrawn_entries,
 )
 from govuk.models.blocks import CARD_ROW_BLOCK_TYPE
 from govuk.utils import normalised_text, row_id_from_text
@@ -191,7 +192,8 @@ class SearchBackend:
         self, query: str, filters: dict[str, Any]
     ) -> list[SearchResultItem]:
         queryset = self._apply_filters(
-            without_catalogue_pages(without_framework_pages(Page.objects.all())), filters
+            without_withdrawn_entries(without_catalogue_pages(without_framework_pages(Page.objects.all()))),
+            filters,
         )
         if self._is_postgres(queryset.db):
             queryset = self._search_pages_postgres(queryset, query)

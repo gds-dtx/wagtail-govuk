@@ -65,6 +65,8 @@ class Catalogue:
     entries: list[EntryRecord] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     unlisted: int = 0
+    # Ids of entry files that could not be read: a sync keeps their pages.
+    unreadable: set[str] = field(default_factory=set)
 
 
 def _text(files: dict[str, bytes | None], path: str) -> str | None:
@@ -102,7 +104,7 @@ def _vocabulary(raw, name: str) -> dict[str, dict]:
     }
 
 
-def read_catalogue(files: dict[str, bytes | None]) -> Catalogue:
+def read_catalogue(files: dict[str, bytes | None], *, include_drafts: bool = False) -> Catalogue:
     """The catalogue in ``files`` (the repo's files, by path from its root)."""
     catalogue = _yaml(files, CATALOGUE_FILE)
     schema = str(catalogue.get("schema") or "")
@@ -137,11 +139,17 @@ def read_catalogue(files: dict[str, bytes | None]) -> Catalogue:
     for path in paths:
         try:
             record = _entry(
-                files, path, vocabularies, position=len(result.entries), warnings=result.warnings
+                files,
+                path,
+                vocabularies,
+                position=len(result.entries),
+                warnings=result.warnings,
+                include_drafts=include_drafts,
             )
         except _Skip as skip:
             if skip.reason:
                 result.warnings.append(f"{path}: {skip.reason}; left out")
+                result.unreadable.add(posixpath.splitext(posixpath.basename(path))[0])
             else:
                 result.unlisted += 1
             continue
@@ -167,7 +175,9 @@ def _strings(value) -> list[str]:
     return [str(item) for item in value if isinstance(item, str | int)]
 
 
-def _entry(files, path: str, vocabularies: dict, *, position: int, warnings: list[str]) -> EntryRecord:
+def _entry(
+    files, path: str, vocabularies: dict, *, position: int, warnings: list[str], include_drafts: bool = False
+) -> EntryRecord:
     try:
         raw = yaml.safe_load(_text(files, path) or "")
     except yaml.YAMLError as exc:
@@ -189,7 +199,7 @@ def _entry(files, path: str, vocabularies: dict, *, position: int, warnings: lis
     entry_type = vocabularies["types"].get(str(raw["type"]))
     if entry_type is None:
         raise _Skip(f"type '{raw['type']}' is not in the vocabularies")
-    if status == "draft":
+    if status == "draft" and not include_drafts:
         raise _Skip()
     if str(raw["scope"]) not in vocabularies["scope"]:
         raise _Skip(f"scope '{raw['scope']}' is not in the vocabularies")

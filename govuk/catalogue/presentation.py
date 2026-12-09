@@ -134,11 +134,13 @@ def publication(obj) -> dict | None:
 
 
 def live_entries(queryset) -> list:
-    """Live, public entry pages in ``queryset``, specific, in tree order."""
-    from govuk.models import entry_page_models
+    """Live, public, listed entry pages in ``queryset``, specific, in tree order."""
+    from govuk.models import entry_page_models, without_withdrawn_entries
 
     return list(
-        queryset.live().public().type(*entry_page_models()).specific().order_by("path")
+        without_withdrawn_entries(queryset.live().public().type(*entry_page_models()))
+        .specific()
+        .order_by("path")
     )
 
 
@@ -438,6 +440,7 @@ def _entry_details(entry, request, vocab: dict) -> dict:
         for block in entry.related_entries or []
         if block.value is not None and block.value.live
     ]
+    related_pages = [page for page in related_pages if not page.withdrawn]
     contact_url = (
         f"mailto:{entry.contact_email}" if entry.contact_email else entry.contact_url
     )

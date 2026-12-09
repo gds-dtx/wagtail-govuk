@@ -23,6 +23,7 @@ from govuk.models import (
     IndexedDocument,
     SearchSettings,
     entry_page_models,
+    without_withdrawn_entries,
 )
 from govuk.search_backend import SEARCH_CONFIG, SEARCH_WEIGHTS, UNMATCHED_RANK
 
@@ -176,7 +177,9 @@ def search(
     query = clean_query(query, max_length)
     limit = max(1, min(int(limit), MAX_LIMIT))
     # Not markdown: a harvested entry's runs to megabytes, and every chunk row would carry a copy.
-    documents = in_search_scope(IndexedDocument.objects.defer("markdown"))
+    documents = without_withdrawn_entries(
+        in_search_scope(IndexedDocument.objects.defer("markdown")), path_field="page__path"
+    )
     if origin:
         documents = documents.filter(origin=origin)
     if kind:

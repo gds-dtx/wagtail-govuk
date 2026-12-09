@@ -9,8 +9,10 @@ from govuk.apps import (
     GovukConfig,
     _sync_admin_users_after_migrate,
     _sync_default_site_after_migrate,
+    _warn_about_extra_content_main_pages,
     _warn_about_framework_across_sites,
 )
+from govuk.tests.catalogue_helpers import make_content_main_page
 from govuk.tests.helpers import feature_flags
 
 
@@ -34,6 +36,10 @@ class GovukConfigTests(SimpleTestCase):
                 call(
                     _warn_about_framework_across_sites,
                     dispatch_uid="govuk.warn_about_framework_across_sites",
+                ),
+                call(
+                    _warn_about_extra_content_main_pages,
+                    dispatch_uid="govuk.warn_about_extra_content_main_pages",
                 ),
             ]
         )
@@ -123,4 +129,24 @@ class FrameworkAcrossSitesWarningTests(TestCase):
         with patch("govuk.apps.logger.warning") as mock_warning:
             _warn_about_framework_across_sites(SimpleNamespace(label="govuk"))
 
+        mock_warning.assert_not_called()
+
+
+class ExtraContentMainPagesWarningTests(TestCase):
+    """One main page is allowed now; an older instance may hold more."""
+
+    def test_more_than_one_is_warned_about_once(self):
+        root = Site.objects.get(is_default_site=True).root_page
+        make_content_main_page(root)
+        with patch("govuk.apps.logger.warning") as mock_warning:
+            _warn_about_extra_content_main_pages(SimpleNamespace(label="govuk"))
+        mock_warning.assert_not_called()
+
+        # add_child skips max_count, as an older instance did.
+        make_content_main_page(root, title="Second", slug="second")
+        with self.assertLogs("govuk.apps", level="WARNING") as logs:
+            _warn_about_extra_content_main_pages(SimpleNamespace(label="govuk"))
+        self.assertIn("2 content main pages", logs.output[0])
+        with patch("govuk.apps.logger.warning") as mock_warning:
+            _warn_about_extra_content_main_pages(SimpleNamespace(label="wagtailcore"))
         mock_warning.assert_not_called()

@@ -3,6 +3,8 @@ from django import forms
 from django.urls import reverse
 from wagtail.admin.menu import AdminOnlyMenuItem
 from wagtail.contrib.settings.registry import SettingMenuItem
+from wagtail.permission_policies import ModelPermissionPolicy
+from wagtail.permissions import register_permission_policy
 from wagtail.snippets.views.snippets import (
     IndexView as SnippetIndexView,
     SnippetViewSet,
@@ -14,6 +16,7 @@ from govuk.models import (
     CapabilityFrameworkWordingSettings,
     CatalogueProfession,
     CatalogueScope,
+    CatalogueSync,
     CatalogueType,
     ExternalContentItem,
     Feedback,
@@ -145,6 +148,19 @@ class CapabilityFrameworkViewSetGroup(SnippetViewSetGroup):
             )
         )
         return menu_items
+
+
+class SyncedVocabularyPermissionPolicy(ModelPermissionPolicy):
+    """Read-only while the catalogue syncs: its repo holds the vocabularies."""
+
+    def user_has_permission(self, user, action):
+        if action in ("add", "change", "delete") and CatalogueSync.objects.exists():
+            return False
+        return super().user_has_permission(user, action)
+
+
+for _model in (CatalogueType, CatalogueScope, CatalogueProfession):
+    register_permission_policy(_model, SyncedVocabularyPermissionPolicy(_model))
 
 
 class CatalogueTypeViewSet(SnippetViewSet):

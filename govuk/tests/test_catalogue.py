@@ -85,6 +85,12 @@ class PlacementTests(TestCase):
         self.assertIn(ContentGuidePage, ContentGuidePage.allowed_subpage_models())
         self.assertIn(ContentMainPage, apps.get_model("govuk.ContentPage").allowed_subpage_models())
 
+    def test_one_main_page_per_instance(self):
+        root = Site.objects.get(is_default_site=True).root_page
+        self.assertTrue(ContentMainPage.can_create_at(root))
+        make_content_main_page(root)
+        self.assertFalse(ContentMainPage.can_create_at(root))
+
     def test_an_entry_that_breaks_its_layouts_rules_is_invalid(self):
         scope = CatalogueScope.objects.create(key="public-sector", label="Public sector")
         policy = CatalogueType.objects.create(key="policy", label="Policy", layout="policy")
@@ -376,6 +382,41 @@ class GroupPageTests(CatalogueTestCase):
 
 
 @override_settings(FEATURE_FLAGS=catalogue_flags())
+class WithdrawnTests(CatalogueTestCase):
+    """Still served with its notice, but not listed or searched."""
+
+    def withdraw(self, model, slug):
+        page = model.objects.get(slug=slug)
+        page.withdrawn = True
+        page.save_revision().publish()
+
+    def test_it_is_served_with_its_notice(self):
+        self.withdraw(ContentEntryRequirementsPage, "hosted-standard")
+        self.assertContains(self.get("hosted-standard/"), "This has been withdrawn.")
+        self.assertEqual(self.get("hosted-standard/first-point/").status_code, 200)
+
+    def test_it_leaves_the_listings_and_their_counts(self):
+        self.withdraw(ContentEntryRequirementsPage, "hosted-standard")
+        response = self.get("all/")
+        self.assertEqual(response.context["result_count"], 7)
+        self.assertNotIn("Hosted standard", [c["title"] for c in response.context["result_cards"]])
+        self.assertEqual(self.get("all/", counts="1").json()["count"], 7)
+        titles = [c["title"] for s in self.get("rules/").context["type_sections"] for c in s["cards"]]
+        self.assertNotIn("Hosted standard", titles)
+
+    def test_it_leaves_other_entries_related_lists(self):
+        self.withdraw(ContentEntryExternalPage, "external-policy")
+        self.assertEqual(self.get("hosted-standard/").context["entry"]["related"], [])
+
+    def test_it_and_its_pages_leave_site_search(self):
+        self.withdraw(ContentEntryRequirementsPage, "hosted-standard")
+        texts = [item["text"] for item in self.client.get("/search/suggest/", {"q": "point"}).json()]
+        self.assertNotIn("The first point", texts)
+        texts = [item["text"] for item in self.client.get("/search/suggest/", {"q": "standard"}).json()]
+        self.assertNotIn("Hosted standard", texts)
+        self.assertIn("Another standard", texts)
+
+
 class EntryPageTests(CatalogueTestCase):
     def test_an_external_entry_redirects_to_its_source(self):
         response = self.get("external-policy/")

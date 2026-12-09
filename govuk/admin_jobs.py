@@ -7,8 +7,8 @@ the job's ``cursor``, and returns. A job whose page was closed pauses; Continue
 picks it up.
 
 Each kind of job is a ``JobKind``, registered by the module that does the work:
-``govuk.content_index.jobs``, ``govuk.catalogue.import_job`` and
-``govuk.page_import_job``.
+``govuk.content_index.jobs``, ``govuk.catalogue.import_job``,
+``govuk.catalogue.sync_job`` and ``govuk.page_import_job``.
 """
 
 import base64
@@ -36,7 +36,12 @@ LEASE = timedelta(seconds=45)
 PAUSED_AFTER = timedelta(minutes=2)
 MAX_FAILURES = 200
 
-KIND_MODULES = ("govuk.content_index.jobs", "govuk.catalogue.import_job", "govuk.page_import_job")
+KIND_MODULES = (
+    "govuk.content_index.jobs",
+    "govuk.catalogue.import_job",
+    "govuk.catalogue.sync_job",
+    "govuk.page_import_job",
+)
 
 
 @dataclass

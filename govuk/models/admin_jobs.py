@@ -16,6 +16,8 @@ class AdminJob(models.Model):
         REBUILD = "rebuild", "Rebuild the index"
         EMBED = "embed", "Embed new text"
         CATALOGUE_IMPORT = "catalogue_import", "Import a catalogue"
+        CATALOGUE_SYNC = "catalogue_sync", "Sync a catalogue"
+        CATALOGUE_UNSYNC = "catalogue_unsync", "Stop syncing a catalogue"
         PAGES_IMPORT = "pages_import", "Import pages"
 
     class State(models.TextChoices):

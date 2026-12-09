@@ -1,0 +1,66 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load i18n static %}
+{% block main_content %}
+    {% if running %}
+        <section class="w-mb-10" aria-labelledby="catalogue-sync-job">
+            <h2 class="w-h3 w-mb-2" id="catalogue-sync-job">{{ job.get_kind_display }}</h2>
+            {% include "wagtailadmin/jobs/progress.html" %}
+        </section>
+    {% endif %}
+
+    {% if sync %}
+        <section class="w-mb-10" aria-labelledby="catalogue-sync-status">
+            <h2 class="w-h3 w-mb-2" id="catalogue-sync-status">{% trans "Synced from" %} <a href="https://github.com/{{ sync.repository }}">{{ sync.repository }}</a>{% if sync.branch %} ({{ sync.branch }}){% endif %}</h2>
+            {% include "wagtailadmin/catalogue/includes/sync_status.html" %}
+            {% if sync.warnings %}
+                <h3 class="w-h5 w-mb-2">{% trans "Warnings" %}</h3>
+                <ul class="w-mb-4">
+                    {% for warning in sync.warnings %}<li>{{ warning }}</li>{% endfor %}
+                </ul>
+            {% endif %}
+            <p class="help w-mb-4">{% trans "Its groups, entries and their pages are made and changed only by the sync, and deleted when the repo no longer has them. The repo also holds the types, scopes and professions." %}</p>
+            {% if not running %}
+                <div class="w-flex w-gap-3 w-flex-wrap">
+                    <form method="post">
+                        {% csrf_token %}
+                        <button class="button" type="submit">{% trans "Sync now" %}</button>
+                    </form>
+                    <a class="button button-secondary" href="{{ explore_url }}">{% trans "See the pages" %}</a>
+                    <a class="button button-secondary" href="{{ edit_url }}">{% trans "Back to the page" %}</a>
+                    <a class="button button-secondary no" href="{{ stop_url }}">{% trans "Stop syncing" %}</a>
+                </div>
+            {% endif %}
+        </section>
+    {% elif not running %}
+        <section aria-labelledby="catalogue-sync-form">
+            <h2 class="w-h3 w-mb-2" id="catalogue-sync-form">{% trans "Sync from a repository" %}</h2>
+            <p class="help w-mb-4">{% trans "The page's groups, entries and their pages will be exactly what the repo has, synced every night and whenever you choose Sync now. Editors can still add content pages here, but not entries or groups." %}</p>
+            {% if problem %}
+                <div class="help-block help-warning w-mb-6" role="alert"><p>{{ problem }}</p></div>
+            {% else %}
+                <form method="post" novalidate>
+                    {% csrf_token %}
+                    {% if form.non_field_errors %}
+                        <div class="help-block help-critical w-mb-4" role="alert">{{ form.non_field_errors }}</div>
+                    {% endif %}
+                    {% for field in form %}
+                        <div class="w-field__wrapper w-mb-6">
+                            <label class="w-field__label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                            {{ field }}
+                            {% if field.help_text %}<p class="help">{{ field.help_text }}</p>{% endif %}
+                            {% for error in field.errors %}<p class="error-message">{{ error }}</p>{% endfor %}
+                        </div>
+                    {% endfor %}
+                    <div class="w-flex w-gap-3">
+                        <button class="button" type="submit">{% trans "Start syncing" %}</button>
+                        <a class="button button-secondary" href="{{ edit_url }}">{% trans "Back to the page" %}</a>
+                    </div>
+                </form>
+            {% endif %}
+        </section>
+    {% endif %}
+{% endblock %}
+{% block extra_js %}
+    {{ block.super }}
+    <script src="{% static 'govuk/js/admin-jobs.js' %}" defer></script>
+{% endblock %}

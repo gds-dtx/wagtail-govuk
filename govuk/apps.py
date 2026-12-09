@@ -62,6 +62,22 @@ def _warn_about_framework_across_sites(app_config, **kwargs):
         )
 
 
+def _warn_about_extra_content_main_pages(app_config, **kwargs):
+    """The catalogue's vocabularies are instance-wide, so it allows one main page; older instances may have more."""
+    if app_config.label != "govuk":
+        return
+
+    from govuk.models import ContentMainPage
+
+    count = ContentMainPage.objects.count()
+    if count > 1:
+        logger.warning(
+            "This database holds %s content main pages; only one is allowed, and "
+            "repository sync stays off until the others are deleted.",
+            count,
+        )
+
+
 class GovukConfig(AppConfig):
     name = "govuk"
     verbose_name = "GOV.UK"
@@ -90,6 +106,10 @@ class GovukConfig(AppConfig):
         post_migrate.connect(
             _warn_about_framework_across_sites,
             dispatch_uid="govuk.warn_about_framework_across_sites",
+        )
+        post_migrate.connect(
+            _warn_about_extra_content_main_pages,
+            dispatch_uid="govuk.warn_about_extra_content_main_pages",
         )
 
         from govuk.content_index import signals as content_index_signals

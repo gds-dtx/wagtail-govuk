@@ -300,6 +300,10 @@ class FakeGitHub:
             return self.guide_commit, self.guide
         raise GuidanceSyncError(f"no such repository {key}")
 
+    def resolve(self, repository) -> str:
+        """The commit a repo is at now, as the sync asks before downloading."""
+        return self(repository)[0]
+
 
 def catalogue_flags(*, enabled: bool = True) -> dict[str, bool]:
     return {"SKILLS": False, "FEEDBACK": False, "CATALOGUE": enabled}
