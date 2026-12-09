@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 from django.core.paginator import Paginator
 from django.http import JsonResponse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.safestring import mark_safe
 from django.utils.text import slugify
 
@@ -68,8 +69,8 @@ class EntryView:
         external = isinstance(page, ContentEntryExternalPage)
         if external:
             if dates is None:
-                dates = source_dates([page.source_url])
-            updated = dated(None, dates.get(page.source_url))
+                dates = source_dates([page])
+            updated = dated(None, dates.get(page.pk))
         else:
             updated = publication(page)
         return cls(
@@ -91,15 +92,29 @@ class EntryView:
         )
 
 
-def source_dates(urls) -> dict[str, datetime]:
-    """When each source last changed, by its own account: only GOV.UK's Content API says."""
-    from govuk.models import HarvestedSource
+def source_dates(pages) -> dict[int, datetime]:
+    """When each external entry's source last changed, by page id: only GOV.UK's Content API says.
 
-    return dict(
-        HarvestedSource.objects.filter(url__in=[url for url in urls if url])
+    The newest of the source's harvested pages, which the index works out, so a
+    collection such as the Service Manual is not dated by its front page alone.
+    """
+    from govuk.models import HarvestedSource, IndexedDocument
+
+    pages = [page for page in pages if page.source_url]
+    own = dict(
+        HarvestedSource.objects.filter(url__in=[page.source_url for page in pages])
         .exclude(source_updated_at=None)
         .values_list("url", "source_updated_at")
     )
+    dates = {page.pk: own[page.source_url] for page in pages if page.source_url in own}
+    indexed = IndexedDocument.objects.filter(page_id__in=[page.pk for page in pages]).values_list(
+        "page_id", "metadata"
+    )
+    for page_id, metadata in indexed:
+        newest = parse_datetime((metadata or {}).get("source_updated_at") or "")
+        if newest and (page_id not in dates or newest > dates[page_id]):
+            dates[page_id] = newest
+    return dates
 
 
 def dated(published: datetime | None, updated: datetime | None) -> dict | None:
@@ -131,9 +146,7 @@ def entry_views(pages, request) -> list[EntryView]:
     from govuk.models import ContentEntryExternalPage
 
     pages = list(pages)
-    dates = source_dates(
-        page.source_url for page in pages if isinstance(page, ContentEntryExternalPage)
-    )
+    dates = source_dates(page for page in pages if isinstance(page, ContentEntryExternalPage))
     return [
         EntryView.from_page(page, request, position, dates=dates)
         for position, page in enumerate(pages)

@@ -37,6 +37,7 @@ from govuk.models import (
     ContentPage,
     ContentRequirementPage,
     HarvestedSource,
+    IndexedDocument,
     catalogue_page_models,
     catalogue_type_labels,
     without_catalogue_pages,
@@ -310,6 +311,23 @@ class GroupPageTests(CatalogueTestCase):
             '            <p class="govuk-body-s">Source: GOV.UK</p>',
             html,
         )
+
+    def test_an_external_entry_is_dated_by_the_newest_page_of_its_source(self):
+        entry = ContentEntryExternalPage.objects.get(title="External policy")
+        HarvestedSource.objects.create(
+            url=entry.source_url, source_updated_at=datetime(2016, 12, 19, 12, tzinfo=timezone.utc)
+        )
+        # The index keeps the newest date of all its pages, such as a collection's guides.
+        IndexedDocument.objects.update_or_create(
+            page=entry,
+            defaults={
+                "kind": IndexedDocument.Kind.PAGE,
+                "origin": IndexedDocument.Origin.EXTERNAL,
+                "title": entry.title,
+                "metadata": {"source_updated_at": "2025-12-17T14:03:37+00:00"},
+            },
+        )
+        self.assertContains(self.get("rules/"), 'Last updated <time datetime="2025-12-17">17 December 2025</time>')
 
     def test_an_unpublished_entry_leaves_its_group(self):
         ContentEntryRequirementsPage.objects.get(slug="hosted-standard").unpublish()
