@@ -721,7 +721,7 @@ main > :nth-last-child(1 of .section-cards-container) {
 
 /* From tablet the box shares the row while it fits and takes a row of its own
    when it doesn't. Free space is shared per row: in a shared row the menu's
-   999 shares leave the box at about its 16rem basis; alone, it takes it all. */
+   999 shares leave the box at about its 18rem basis; alone, it takes it all. */
 @media (min-width: 40.0625em) {
     .govuk-service-navigation__container:has(> .app-site-search) {
         column-gap: 20px;
@@ -733,7 +733,7 @@ main > :nth-last-child(1 of .section-cards-container) {
     }
 
     .govuk-service-navigation .app-site-search {
-        flex: 1 1 16rem;
+        flex: 1 1 18rem;
         align-self: center;
         margin-top: 7px;
         margin-bottom: 7px;
@@ -742,7 +742,7 @@ main > :nth-last-child(1 of .section-cards-container) {
 
     /* Wider than its basis only when alone on its row: sit 15px clear of the
        links above and the bar's foot, not centred as in a shared row. */
-    @container app-navigation-search (min-width: 17rem) {
+    @container app-navigation-search (min-width: 19rem) {
         .app-site-search__form {
             margin-top: -7px;
             margin-bottom: 8px;
