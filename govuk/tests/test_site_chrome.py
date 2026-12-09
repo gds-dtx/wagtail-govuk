@@ -305,6 +305,32 @@ class ServiceNavigationTests(_PageTestCase):
         self.assertNotContains(response, "govuk-service-navigation__toggle")
         self.assertContains(response, 'class="app-site-search"')
 
+    def test_with_the_service_name_beside_it_the_search_comes_before_the_menu(self):
+        """So on a phone the box sits above the Menu toggle, not below its list."""
+        self.search.search_location = "navigation"
+        self.search.save()
+        cases = (
+            # service name location, search first
+            ("header", False),
+            ("navigation", True),
+        )
+        for location, search_first in cases:
+            with self.subTest(service_name=location):
+                self.customise.service_name_location = location
+                self.customise.save()
+
+                html = self._get().content.decode()
+                bar = html[html.index('class="govuk-service-navigation') :]
+
+                self.assertEqual(
+                    bar.index('class="app-site-search"') < bar.index('aria-label="Menu" class'),
+                    search_first,
+                )
+                self.assertEqual(
+                    "app-service-navigation__container--search-first" in html, search_first
+                )
+                self.assertEqual(html.count('class="app-site-search"'), 1)
+
 
 class PhaseBannerWordingTests(_PageTestCase):
     """The phase banner wording either side of the feedback link is editable."""
