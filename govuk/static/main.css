@@ -511,6 +511,13 @@ main > :nth-last-child(1 of .section-cards-container) {
   }
 }
 
+/* The Design System's link is inline and the name an inline-table, so once a
+   long name wraps the hover line and focus box cover only its first line.
+   As one box they cover the logo and every line of the name. */
+.govuk-header__homepage-link:has(.govuk-header__product-name) {
+    display: inline-block;
+}
+
 .govuk-header__logo--ukgov {
     width: 35px;
     height: 30px;
@@ -712,35 +719,40 @@ main > :nth-last-child(1 of .section-cards-container) {
     align-self: stretch;
 }
 
+/* From tablet the box shares the row while it fits and takes a row of its own
+   when it doesn't. Free space is shared per row: in a shared row the menu's
+   999 shares leave the box at about its 16rem basis; alone, it takes it all. */
 @media (min-width: 40.0625em) {
-    .govuk-service-navigation .app-site-search {
-        align-self: center;
-        margin-top: 0;
-        margin-bottom: 0;
+    .govuk-service-navigation__container:has(> .app-site-search) {
+        column-gap: 20px;
     }
-}
 
-@media (min-width: 48.0625em) {
-    .govuk-service-navigation .govuk-service-navigation__container:has(.app-site-search) .govuk-service-navigation__wrapper {
-        flex-grow: 0;
+    .govuk-service-navigation__container:has(> .app-site-search) > .govuk-service-navigation__service-name,
+    .govuk-service-navigation__container:has(> .app-site-search) > .govuk-service-navigation__wrapper {
+        flex-grow: 999;
     }
 
     .govuk-service-navigation .app-site-search {
         flex: 1 1 16rem;
-        min-width: 16rem;
-        max-width: 20rem;
+        align-self: center;
         margin-top: 7px;
         margin-bottom: 7px;
+        container: app-navigation-search / inline-size;
     }
 
-    .govuk-service-navigation__container {
-        column-gap: 20px;
+    /* Wider than its basis only when alone on its row: sit 15px clear of the
+       links above and the bar's foot, not centred as in a shared row. */
+    @container app-navigation-search (min-width: 17rem) {
+        .app-site-search__form {
+            margin-top: -7px;
+            margin-bottom: 8px;
+        }
     }
 }
 
-@media (max-width: 48.0525em) {
-    .govuk-service-navigation .app-site-search {
-        width: 100%;
+@media (min-width: 48.0625em) {
+    .govuk-service-navigation__container {
+        column-gap: 20px;
     }
 }
 
