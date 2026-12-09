@@ -1,0 +1,27 @@
+{% comment %}
+    The framework sidebar's links as items of the service navigation's list,
+    shown only below tablet width, where the sidebar is hidden and the list
+    sits behind the Menu toggle. CSS shows one or the other, never both.
+{% endcomment %}
+{% if framework_home %}
+    <li class="govuk-service-navigation__item app-role-nav-menu__item{% if framework_home.is_current %} govuk-service-navigation__item--active{% endif %}">
+        <a class="govuk-service-navigation__link"
+           href="{{ framework_home.url }}"
+           {% if framework_home.is_current %}aria-current="page"{% endif %}>{{ framework_home.title }}</a>
+    </li>
+{% endif %}
+{% for group in role_navigation %}
+    <li class="app-role-nav-menu__group">
+        <span class="app-role-nav-menu__title" id="app-role-nav-menu-{{ forloop.counter }}">{{ group.title }}</span>
+        <ul class="app-role-nav-menu__list"
+            aria-labelledby="app-role-nav-menu-{{ forloop.counter }}">
+            {% for item in group.items %}
+                <li class="govuk-service-navigation__item app-role-nav-menu__item{% if item.is_current %} govuk-service-navigation__item--active{% endif %}">
+                    <a class="govuk-service-navigation__link"
+                       href="{{ item.url }}"
+                       {% if item.is_current %}aria-current="page"{% endif %}>{{ item.title }}</a>
+                </li>
+            {% endfor %}
+        </ul>
+    </li>
+{% endfor %}

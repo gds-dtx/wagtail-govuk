@@ -746,10 +746,6 @@ main > :nth-last-child(1 of .section-cards-container) {
 
 .role-nav {
     display: none;
-}
-
-.role-nav,
-.app-role-nav-menu .govuk-details__text {
     font-family: "GDS Transport", arial, sans-serif;
     font-weight: normal;
     font-size: 1rem;
@@ -832,6 +828,39 @@ main > :nth-last-child(1 of .section-cards-container) {
     color: var(--govuk-text-colour, #0b0c0c);
     background-color: var(--govuk-focus-colour, #fd0);
     border-left-color: var(--govuk-focus-colour, #fd0);
+}
+
+/* The sidebar's links in the service navigation's menu, below tablet only. */
+.govuk-service-navigation__item.app-role-nav-menu__item {
+    margin-top: 5px;
+    margin-bottom: 5px;
+}
+
+.app-role-nav-menu__title {
+    display: block;
+    margin: 20px 0 5px;
+    font-weight: 700;
+    color: inherit;
+}
+
+.app-role-nav-menu__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+@media (min-width: 40.0625em) {
+    .govuk-service-navigation__item.app-role-nav-menu__item,
+    .app-role-nav-menu__group,
+    .app-service-navigation__wrapper--mobile-only {
+        display: none;
+    }
+
+    /* Search is first in the source for phones; put it back at the end. */
+    .app-service-navigation__container--search-first > .govuk-service-navigation__service-name,
+    .app-service-navigation__container--search-first > .govuk-service-navigation__wrapper {
+        order: -1;
+    }
 }
 
 .mobile-homepage {
@@ -971,9 +1000,7 @@ main > :nth-last-child(1 of .section-cards-container) {
     bottom: 20px;
 }
 
-/* In the flow wherever the framework sidebar is not, else it floats over
-   the content. */
-@media (max-width: 48.0525em) {
+@media (max-width: 40.0525em) {
     #back-to-top.back-to-top--visible {
         position: static;
         margin: 10px 15px 20px;
@@ -987,8 +1014,7 @@ main > :nth-last-child(1 of .section-cards-container) {
     margin-right: 0.3em;
 }
 
-/* Framework breadcrumbs stand in for the sidebar, so they go when it shows. */
-@media (min-width: 48.0625em) {
+@media (min-width: 40.0625em) {
     .app-breadcrumbs--mobile-only {
         display: none;
     }
@@ -1011,9 +1037,7 @@ main > :nth-last-child(1 of .section-cards-container) {
     }
 }
 
-/* Desktop, not tablet: a quarter column narrower than this (as at 200% zoom
-   on a 1440px screen) squeezes the role names, so the menu serves instead. */
-@media (min-width: 48.0625em) {
+@media (min-width: 40.0625em) {
     .role-nav {
         display: block;
         float: left;
@@ -1021,13 +1045,10 @@ main > :nth-last-child(1 of .section-cards-container) {
         box-sizing: border-box;
     }
 
-    .app-role-nav-menu,
     .mobile-homepage {
         display: none;
     }
-}
 
-@media (min-width: 40.0625em) {
     .role-level-header {
         font-size: 1.7rem;
     }
