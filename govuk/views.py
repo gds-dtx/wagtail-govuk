@@ -22,13 +22,15 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 from wagtail.models import Site
 
+from govuk import rate_limit
 from govuk.capability_framework import csv_downloads
 from govuk.features import ai_enabled
-from govuk.forms import FeedbackForm
+from govuk.feedback.forms import FeedbackForm, form_entries
 from govuk.models import (
     CustomiseSettings,
     EdDSAKeySettings,
     Feedback,
+    FeedbackSettings,
     MCPConsent,
     PageUsefulnessVote,
     SearchSettings,
@@ -47,6 +49,7 @@ from govuk.search_backend import search_backend
 # Every "Is this page useful?" answer is one line on this logger, which the
 # JSON formatter carries to CloudWatch alongside every other request.
 page_feedback_logger = logging.getLogger("govuk.page_feedback")
+logger = logging.getLogger(__name__)
 
 PAGE_FEEDBACK_ANSWERS = ("yes", "no")
 
@@ -381,17 +384,6 @@ def _normalised_referrer(value: str | None) -> str:
     return (value or "").strip()[:500]
 
 
-def _normalised_feedback_type(value: str | None) -> str | None:
-    feedback_type = (value or "").strip()
-    if not feedback_type:
-        return None
-
-    valid_feedback_types = {choice for choice, _ in Feedback.FeedbackType.choices}
-    if feedback_type in valid_feedback_types:
-        return feedback_type
-    return None
-
-
 def _user_display_name(user) -> str:
     full_name = user.get_full_name().strip()
     if full_name:
@@ -435,18 +427,22 @@ def _browser_from_user_agent(user_agent: str) -> str:
     return "Unknown"
 
 
-def _feedback_sign_in_url(
-    request, referrer: str, feedback_type: str | None = None
-) -> str:
+def _feedback_sign_in_url(request, referrer: str) -> str:
     feedback_url = request.path
-    feedback_query = {}
     if referrer:
-        feedback_query["referrer"] = referrer
-    if feedback_type:
-        feedback_query["feedback_type"] = feedback_type
-    if feedback_query:
-        feedback_url = f"{feedback_url}?{urlencode(feedback_query)}"
+        feedback_url = f"{feedback_url}?{urlencode({'referrer': referrer})}"
     return f"{settings.LOGIN_URL}?{urlencode({'next': feedback_url})}"
+
+
+def _feedback_rate_limited(request) -> bool:
+    limit = settings.FEEDBACK_RATE_LIMIT_PER_HOUR
+    if limit <= 0:
+        return False
+    client = rate_limit.client_address(request, settings.CLIENT_IP_HEADER)
+    count, _ = rate_limit.hit("feedback", client, window=3600)
+    if count == limit + 1:
+        logger.warning("Feedback rate limit reached", extra={"limit": limit})
+    return count > limit
 
 
 @require_http_methods(["GET", "POST"])
@@ -454,43 +450,56 @@ def feedback_view(request):
     if not settings.FEATURE_FLAGS.get("FEEDBACK"):
         raise Http404
 
+    feedback_settings = FeedbackSettings.for_request(request)
+    entries = form_entries(feedback_settings.questions)
+    if not any(entry.kind != "information" for entry in entries):
+        raise Http404
+
+    sign_in = feedback_settings.sign_in
+    signed_in = request.user.is_authenticated
     inferred_referrer = _normalised_referrer(
         request.GET.get("referrer") or request.META.get("HTTP_REFERER")
     )
-    inferred_feedback_type = _normalised_feedback_type(request.GET.get("feedback_type"))
+    sign_in_url = _feedback_sign_in_url(request, inferred_referrer)
 
-    if not request.user.is_authenticated:
+    if not signed_in and sign_in == FeedbackSettings.SignIn.REQUIRED:
         return render(
             request,
             "feedback/form.html",
-            {
-                "form": None,
-                "submitted": False,
-                "sign_in_url": _feedback_sign_in_url(
-                    request, inferred_referrer, inferred_feedback_type
-                ),
-            },
+            {"form": None, "submitted": False, "sign_in_url": sign_in_url},
         )
 
+    # Whether the feedback is from someone: never when the site takes only anonymous feedback.
+    identified = signed_in and sign_in != FeedbackSettings.SignIn.ANONYMOUS
+    form_kwargs = {
+        "require_an_answer": feedback_settings.require_an_answer,
+        "offer_anonymous": identified and sign_in == FeedbackSettings.SignIn.OPTIONAL,
+    }
+    status = 200
+    rate_limited = False
+
     if request.method == "POST":
-        form = FeedbackForm(request.POST)
-        if form.is_valid():
-            feedback = form.save(commit=False)
-            feedback.user = request.user
-            feedback.name = _user_display_name(request.user)
-            feedback.email = (request.user.email or "").strip()
-            if not feedback.referrer:
-                feedback.referrer = inferred_referrer
-            user_agent = request.META.get("HTTP_USER_AGENT", "").strip()
-            feedback.browser = _browser_from_user_agent(user_agent)
-            feedback.is_mobile = _is_mobile_user_agent(user_agent)
-            feedback.save()
+        form = FeedbackForm(entries, request.POST, **form_kwargs)
+        if _feedback_rate_limited(request):
+            rate_limited = True
+            status = 429
+        elif form.is_valid():
+            if not form.is_bot():
+                feedback = Feedback(
+                    answers=form.answers(),
+                    referrer=_normalised_referrer(form.cleaned_data["referrer"]) or inferred_referrer,
+                )
+                if identified and not form.cleaned_data.get("anonymous"):
+                    feedback.user = request.user
+                    feedback.name = _user_display_name(request.user)
+                    feedback.email = (request.user.email or "").strip()
+                user_agent = request.META.get("HTTP_USER_AGENT", "").strip()
+                feedback.browser = _browser_from_user_agent(user_agent)
+                feedback.is_mobile = _is_mobile_user_agent(user_agent)
+                feedback.save()
             return redirect(f"{reverse('feedback')}?submitted=1")
     else:
-        initial = {"referrer": inferred_referrer}
-        if inferred_feedback_type:
-            initial["feedback_type"] = inferred_feedback_type
-        form = FeedbackForm(initial=initial)
+        form = FeedbackForm(entries, initial={"referrer": inferred_referrer}, **form_kwargs)
 
     return render(
         request,
@@ -498,9 +507,14 @@ def feedback_view(request):
         {
             "form": form,
             "submitted": request.GET.get("submitted") == "1",
-            "feedback_name": _user_display_name(request.user),
-            "feedback_email": (request.user.email or "").strip(),
+            "rate_limited": rate_limited,
+            "identified": identified,
+            "always_anonymous": sign_in == FeedbackSettings.SignIn.ANONYMOUS,
+            "sign_in_url": sign_in_url,
+            "feedback_name": _user_display_name(request.user) if identified else "",
+            "feedback_email": (request.user.email or "").strip() if identified else "",
         },
+        status=status,
     )
 
 

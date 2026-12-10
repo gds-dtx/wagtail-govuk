@@ -240,23 +240,10 @@ class FeedbackViewSet(SnippetViewSet):
     menu_name = "feedback"
     menu_order = 220
     ordering = ["-created_at", "-id"]
-    list_display = [
-        "name",
-        "feedback_type_label",
-        "comments_preview",
-        "created_at",
-    ]
+    list_display = ["sender", "summary", "created_at"]
+    list_export = ["created_at", "name", "email", "answers_text", "referrer", "browser", "is_mobile"]
+    export_filename = "feedback"
     inspect_view_enabled = True
-    inspect_view_fields = [
-        "name",
-        "email",
-        "feedback_type",
-        "comments",
-        "referrer",
-        "browser",
-        "is_mobile",
-        "created_at",
-        "user",
-    ]
-    search_fields = ["name", "email", "comments", "referrer", "browser"]
+    inspect_view_fields = ["name", "email", "answers", "referrer", "browser", "is_mobile", "created_at", "user"]
+    search_fields = ["name", "email", "answers", "referrer", "browser"]
 

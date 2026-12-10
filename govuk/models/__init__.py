@@ -85,7 +85,7 @@ from .content_index import (
     IndexedDocument,
 )
 from .cookies import AnalyticsSettings, CookieSettings
-from .feedback import Feedback, PageUsefulnessVote
+from .feedback import Feedback, FeedbackSettings, PageUsefulnessVote
 from .framework import (
     CapabilityFrameworkWordingSettings,
     FrameworkContentPage,
@@ -217,6 +217,7 @@ __all__ = [
     "FRAMEWORK_HOME_LABEL",
     "FRAMEWORK_WELCOME_RICH_TEXT_FEATURES",
     "Feedback",
+    "FeedbackSettings",
     "FooterSettings",
     "FrameworkContentPage",
     "FrameworkContentPageTag",

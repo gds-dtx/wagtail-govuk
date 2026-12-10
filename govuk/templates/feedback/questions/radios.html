@@ -1,0 +1,22 @@
+<div class="govuk-form-group{% if item.errors %} govuk-form-group--error{% endif %}">
+    <fieldset class="govuk-fieldset"
+              {% if item.describedby %}aria-describedby="{{ item.describedby }}"{% endif %}>
+        <legend class="govuk-fieldset__legend govuk-fieldset__legend--m">
+            <h2 class="govuk-fieldset__heading">{{ item.label }}</h2>
+        </legend>
+        {% include "feedback/questions/_hint_and_errors.html" %}
+        <div class="govuk-radios" data-module="govuk-radios">
+            {% for option in item.options %}
+                <div class="govuk-radios__item">
+                    <input class="govuk-radios__input"
+                           id="{{ option.id }}"
+                           name="{{ item.name }}"
+                           type="radio"
+                           value="{{ option.value }}"
+                           {% if option.checked %}checked{% endif %}>
+                    <label class="govuk-label govuk-radios__label" for="{{ option.id }}">{{ option.value }}</label>
+                </div>
+            {% endfor %}
+        </div>
+    </fieldset>
+</div>

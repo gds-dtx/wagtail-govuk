@@ -591,6 +591,8 @@ CLIENT_IP_HEADER = os.getenv("CLIENT_IP_HEADER", "").strip().lower()
 # client's address (the load balancer appends CloudFront's), hence CLIENT_IP_HEADER.
 SERVICE_FORWARDED_ALLOW_IPS = os.getenv("SERVICE_FORWARDED_ALLOW_IPS", "127.0.0.1")
 
+# /feedback posts per client per hour (0 = off). Per process unless CACHE_URL is shared.
+FEEDBACK_RATE_LIMIT_PER_HOUR = int(os.getenv("FEEDBACK_RATE_LIMIT_PER_HOUR", "10"))
 # MCP requests per client per minute (0 = off). Per process unless CACHE_URL is
 # shared, so the WAF's limit is the one to rely on.
 MCP_RATE_LIMIT_PER_MINUTE = int(os.getenv("MCP_RATE_LIMIT_PER_MINUTE", "60"))

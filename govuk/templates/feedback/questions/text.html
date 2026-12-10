@@ -1,0 +1,12 @@
+<div class="govuk-form-group{% if item.errors %} govuk-form-group--error{% endif %}">
+    <h2 class="govuk-label-wrapper">
+        <label class="govuk-label govuk-label--m" for="{{ item.id }}">{{ item.label }}</label>
+    </h2>
+    {% include "feedback/questions/_hint_and_errors.html" %}
+    <input class="govuk-input{% if item.errors %} govuk-input--error{% endif %}"
+           id="{{ item.id }}"
+           name="{{ item.name }}"
+           type="text"
+           value="{{ item.value }}"
+           {% if item.describedby %}aria-describedby="{{ item.describedby }}"{% endif %}>
+</div>
