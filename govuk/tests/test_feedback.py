@@ -1,4 +1,4 @@
-"""Feedback: the signed-in feedback form and its admin listing, and the "Is this page useful?" prompt.
+"""Feedback: the /feedback form Settings > Feedback builds, its admin listing, and the "Is this page useful?" prompt.
 
 Each prompt answer is logged and stored as a PageUsefulnessVote row, which the
 admin "Page usefulness" report reads and a command prunes.
@@ -11,6 +11,7 @@ from io import StringIO
 from unittest.mock import call, patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.management import call_command
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import clear_url_caches, reverse, set_urlconf
@@ -18,7 +19,12 @@ from django.utils import timezone
 from wagtail import hooks
 from wagtail.models import Site
 
-from govuk.models import CustomiseSettings, Feedback, PageUsefulnessVote
+from govuk.models import (
+    CustomiseSettings,
+    Feedback,
+    FeedbackSettings,
+    PageUsefulnessVote,
+)
 from govuk.tests.helpers import feature_flags, publish_page
 
 
@@ -65,8 +71,40 @@ def _vote(site, answer="yes", path="/job-grades/", *, created_at=None) -> PageUs
     return vote
 
 
-class FeedbackViewTests(TestCase):
+def _question(kind, question, **values):
+    value = {"question": question, "hint": "", "mandatory": False, "error_message": "", **values}
+    if kind in ("dropdown", "radios", "checkboxes"):
+        value.setdefault("options", ["Yes", "No"])
+    return (kind, value)
+
+
+def _feedback_settings(*questions, **values) -> FeedbackSettings:
+    feedback_settings = FeedbackSettings.for_site(Site.objects.get(is_default_site=True))
+    feedback_settings.questions = list(questions) or [_question("comments", "Comments", mandatory=True)]
+    for name, value in values.items():
+        setattr(feedback_settings, name, value)
+    feedback_settings.save()
+    return feedback_settings
+
+
+def _field_names(feedback_settings) -> dict[str, str]:
+    """Each question's form field name, by its question."""
+    return {
+        child.value["question"]: f"q-{child.id}"
+        for child in feedback_settings.questions
+        if child.block_type != "information"
+    }
+
+
+IPHONE = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+)
+
+
+class _FeedbackTestCase(TestCase):
     def setUp(self):
+        cache.clear()  # the rate limit's counts
         self.user = get_user_model().objects.create_user(
             username="feedback-user",
             first_name="Jamie",
@@ -75,102 +113,391 @@ class FeedbackViewTests(TestCase):
             password="unused-password",
         )
 
-    def test_an_anonymous_reader_is_asked_to_sign_in_and_brought_back(self):
+    def post(self, data, path="/feedback/", **extra):
+        with _with_feedback_feature(True):
+            return self.client.post(path, data, **extra)
+
+    def get(self, path="/feedback/", **extra):
+        with _with_feedback_feature(True):
+            return self.client.get(path, **extra)
+
+
+class FeedbackViewTests(_FeedbackTestCase):
+    def test_the_page_is_not_found_with_the_flag_off_or_no_questions(self):
+        with _with_feedback_feature(False):
+            self.assertEqual(self.client.get("/feedback/").status_code, 404)
+        self.assertEqual(self.get().status_code, 404)
+
+    def test_with_sign_in_required_a_signed_out_reader_is_asked_to_sign_in_and_brought_back(self):
+        _feedback_settings()
         for path, sign_in in (
             ("/feedback/", "/login/?next=%2Ffeedback%2F"),
             ("/feedback", "/login/?next=%2Ffeedback"),
-            (
-                "/feedback/?feedback_type=content_request",
-                "/login/?next=%2Ffeedback%2F%3Ffeedback_type%3Dcontent_request",
-            ),
+            ("/feedback/?referrer=%2Fsearch%2F", "/login/?next=%2Ffeedback%2F%3Freferrer%3D%252Fsearch%252F"),
         ):
-            with self.subTest(path), _with_feedback_feature(True):
-                response = self.client.get(path)
+            with self.subTest(path):
+                response = self.get(path)
 
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, "You need to sign in before you can send feedback.")
                 self.assertContains(response, sign_in)
+                self.assertContains(response, '<div class="govuk-grid-column-two-thirds">')
 
-    def test_authenticated_submission_creates_feedback_entry(self):
-        with _with_feedback_feature(True):
-            self.client.force_login(self.user)
+        self.post({"q-x": "Hello"})
+        self.assertFalse(Feedback.objects.exists())
 
-            response = self.client.post(
-                "/feedback/",
-                data={
-                    "feedback_type": Feedback.FeedbackType.CORRECTION,
-                    "comments": "The search page result count is wrong.",
-                    "referrer": "https://example.gov.uk/search/?query=test",
-                },
-                HTTP_USER_AGENT=(
-                    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-                    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
-                    "Mobile/15E148 Safari/604.1"
-                ),
-            )
+    def test_each_kind_of_question_is_drawn_with_the_design_system_markup(self):
+        feedback_settings = _feedback_settings(
+            _question("text", "Your team", hint="For example, Digital"),
+            _question("comments", "Your comments"),
+            _question("dropdown", "How often", options=["Daily", "Weekly"]),
+            _question("radios", "Was it easy", options=["Yes", "No"]),
+            _question("checkboxes", "What did you use", options=["Search", "Roles", "Skills"]),
+        )
+        names = _field_names(feedback_settings)
+        self.client.force_login(self.user)
+
+        response = self.get()
+
+        team, comments, often, easy, used = (names[q] for q in names)
+        self.assertContains(
+            response,
+            f'<input class="govuk-input" id="id_{team}" name="{team}" type="text" value=""'
+            f' aria-describedby="feedback-hint id_{team}-hint">',
+            html=True,
+        )
+        self.assertContains(response, f'<div class="govuk-hint" id="id_{team}-hint">For example, Digital</div>')
+        self.assertContains(
+            response,
+            f'<textarea class="govuk-textarea" id="id_{comments}" name="{comments}" rows="5"></textarea>',
+            html=True,
+        )
+        self.assertContains(response, f'name="{often}"')
+        self.assertContains(response, '<option value="Weekly" >Weekly</option>')
+        self.assertContains(response, '<div class="govuk-radios" data-module="govuk-radios">')
+        self.assertContains(
+            response,
+            f'<input class="govuk-radios__input" id="id_{easy}" name="{easy}" type="radio" value="Yes">',
+            html=True,
+        )
+        self.assertContains(response, f'id="id_{easy}-2"')
+        self.assertContains(response, '<h2 class="govuk-fieldset__heading">Was it easy</h2>')
+        self.assertContains(response, f'id="id_{used}-3"')
+        self.assertContains(response, 'type="checkbox"', count=3)
+
+    def test_a_submission_stores_each_question_as_asked_and_its_answer(self):
+        feedback_settings = _feedback_settings(
+            _question("text", "Your team"),
+            _question("radios", "Was it easy", options=["Yes", "No"]),
+            _question("checkboxes", "What did you use", options=["Search", "Roles", "Skills"]),
+            _question("comments", "Anything else"),
+        )
+        names = _field_names(feedback_settings)
+        self.client.force_login(self.user)
+
+        response = self.post(
+            {
+                names["Your team"]: "  Digital  ",
+                names["Was it easy"]: "No",
+                names["What did you use"]: ["Search", "Skills"],
+                "referrer": "https://example.gov.uk/search/?query=test",
+            },
+            path="/feedback",
+            HTTP_USER_AGENT=IPHONE,
+        )
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], "/feedback/?submitted=1")
-
         feedback = Feedback.objects.get()
-        self.assertEqual(feedback.name, "Jamie Example")
-        self.assertEqual(feedback.email, "jamie@example.gov.uk")
-        self.assertEqual(feedback.feedback_type, Feedback.FeedbackType.CORRECTION)
-        self.assertEqual(feedback.comments, "The search page result count is wrong.")
+        self.assertEqual(
+            [(a["question"], a["answer"]) for a in feedback.answers],
+            [
+                ("Your team", "Digital"),
+                ("Was it easy", "No"),
+                ("What did you use", ["Search", "Skills"]),
+                ("Anything else", ""),
+            ],
+        )
+        self.assertEqual((feedback.name, feedback.email, feedback.user), ("Jamie Example", "jamie@example.gov.uk", self.user))
         self.assertEqual(feedback.referrer, "https://example.gov.uk/search/?query=test")
-        self.assertEqual(feedback.browser, "Safari")
-        self.assertTrue(feedback.is_mobile)
-        self.assertIsNotNone(feedback.created_at)
+        self.assertEqual((feedback.browser, feedback.is_mobile), ("Safari", True))
+        self.assertEqual(feedback.summary(), "Digital")
 
-    def test_authenticated_submission_redirects_to_named_feedback_route(self):
-        with _with_feedback_feature(True):
-            self.client.force_login(self.user)
+    def test_the_referrer_falls_back_to_the_header(self):
+        feedback_settings = _feedback_settings()
+        self.client.force_login(self.user)
 
-            response = self.client.post(
-                "/feedback",
-                data={"feedback_type": Feedback.FeedbackType.GENERAL, "comments": "General feedback"},
-            )
+        self.post(
+            {_field_names(feedback_settings)["Comments"]: "Hello"},
+            HTTP_REFERER="https://example.gov.uk/content/article/",
+        )
 
+        self.assertEqual(Feedback.objects.get().referrer, "https://example.gov.uk/content/article/")
+
+    def test_a_required_question_left_blank_shows_its_error_and_keeps_the_other_answers(self):
+        feedback_settings = _feedback_settings(
+            _question("text", "Your team", mandatory=True, error_message="Enter your team"),
+            _question("radios", "Was it easy", mandatory=True),
+            _question("comments", "Anything else"),
+        )
+        names = _field_names(feedback_settings)
+        self.client.force_login(self.user)
+
+        response = self.post({names["Anything else"]: "Kept"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'<a href="#id_{names["Your team"]}">Enter your team</a>', html=True)
+        self.assertContains(response, f'<a href="#id_{names["Was it easy"]}">Select an option</a>', html=True)
+        self.assertContains(response, "govuk-input--error")
+        self.assertContains(response, f'aria-describedby="id_{names["Your team"]}-error"')
+        self.assertContains(response, "Anything else (optional)")
+        self.assertContains(response, ">Kept</textarea>")
+        self.assertFalse(Feedback.objects.exists())
+
+    def test_an_answer_not_on_the_list_is_refused(self):
+        feedback_settings = _feedback_settings(_question("radios", "Was it easy", mandatory=True))
+        self.client.force_login(self.user)
+
+        response = self.post({_field_names(feedback_settings)["Was it easy"]: "Maybe"})
+
+        self.assertContains(response, "Select an option from the list")
+        self.assertFalse(Feedback.objects.exists())
+
+    def test_information_is_shown_between_the_questions_and_is_not_an_answer(self):
+        feedback_settings = _feedback_settings(
+            _question("comments", "What works well?"),
+            ("information", '<h2 data-block-key="a">About you</h2><p data-block-key="b">This part is <b>optional</b>.</p>'),
+            _question("text", "Your team"),
+        )
+        names = _field_names(feedback_settings)
+        self.client.force_login(self.user)
+
+        html = self.get().content.decode()
+        response = self.post({names["What works well?"]: "Search"})
+
+        self.assertLess(html.index("What works well?"), html.index("About you"))
+        self.assertLess(html.index("About you"), html.index("Your team"))
+        self.assertIn('<div class="rich-text-content"><h2 data-block-key="a">About you</h2>', html)
+        self.assertIn("<b>optional</b>", html)
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/feedback/?submitted=1")
+        self.assertEqual(
+            [a["question"] for a in Feedback.objects.get().answers], ["What works well?", "Your team"]
+        )
 
-    def test_submission_uses_header_referrer_when_hidden_field_missing(self):
-        with _with_feedback_feature(True):
-            self.client.force_login(self.user)
+    def test_a_form_of_information_alone_is_not_found(self):
+        _feedback_settings(("information", "<p>Nothing to ask.</p>"))
 
-            self.client.post(
-                "/feedback/",
-                data={"feedback_type": Feedback.FeedbackType.GENERAL, "comments": "General feedback"},
-                HTTP_REFERER="https://example.gov.uk/content/article/",
-                HTTP_USER_AGENT=(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/121.0.0.0 Safari/537.36"
-                ),
-            )
+        self.assertEqual(self.get().status_code, 404)
 
+    def test_blank_and_repeated_options_are_dropped_and_a_choice_with_none_is_not_asked(self):
+        _feedback_settings(
+            _question("radios", "Was it easy", options=["Yes", " ", "Yes", "No"]),
+            _question("dropdown", "Nothing to choose", options=["", " "]),
+            _question("comments", "Anything else"),
+        )
+        self.client.force_login(self.user)
+
+        response = self.get()
+
+        self.assertContains(response, 'type="radio"', count=2)
+        self.assertNotContains(response, "Nothing to choose")
+
+
+class FeedbackOptionalQuestionsTests(_FeedbackTestCase):
+    """When every question is optional, and "Require at least one answer"."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+        self.feedback_settings = _feedback_settings(
+            _question("comments", "After using this website, what do you think is working well?"),
+            _question("comments", "What do you think could be improved or isn’t currently working well?"),
+            _question("checkboxes", "Which parts did you use?", options=["Roles", "Skills"]),
+        )
+        self.names = list(_field_names(self.feedback_settings).values())
+
+    def test_the_page_says_one_answer_is_enough(self):
+        response = self.get()
+
+        self.assertContains(response, "Answer at least one question. You can leave any of the others blank.")
+        self.assertContains(response, '<div class="govuk-grid-column-two-thirds">')
+        self.assertContains(response, 'aria-describedby="feedback-hint"')
+        self.assertNotContains(response, "(optional)")
+
+    def test_no_answers_is_refused(self):
+        response = self.post({self.names[0]: "  ", self.names[1]: ""})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'<a href="#id_{self.names[0]}">Answer at least one question</a>', html=True)
+        self.assertContains(response, '<p class="govuk-error-message" id="feedback-error">')
+        self.assertContains(response, 'aria-describedby="feedback-hint feedback-error"')
+        self.assertFalse(Feedback.objects.exists())
+
+    def test_one_answer_is_enough_and_a_ticked_box_counts(self):
+        for data in ({self.names[1]: "The search"}, {self.names[2]: ["Skills"]}):
+            with self.subTest(data):
+                Feedback.objects.all().delete()
+                self.assertEqual(self.post(data).status_code, 302)
+                self.assertEqual(Feedback.objects.count(), 1)
+
+    def test_with_the_rule_off_every_question_says_optional_and_nothing_is_needed(self):
+        self.feedback_settings.require_an_answer = False
+        self.feedback_settings.save()
+
+        page = self.get()
+        response = self.post({})
+
+        self.assertNotContains(page, "Answer at least one question")
+        self.assertContains(page, "(optional)", count=3)
+        self.assertEqual(response.status_code, 302)
+
+    def test_a_lone_optional_question_is_simply_required(self):
+        feedback_settings = _feedback_settings(_question("comments", "Your comments"))
+
+        page = self.get()
+        response = self.post({})
+
+        self.assertNotContains(page, "Answer at least one question")
+        self.assertNotContains(page, "(optional)")
+        name = _field_names(feedback_settings)["Your comments"]
+        self.assertContains(response, f'<a href="#id_{name}">Enter an answer</a>', html=True)
+
+
+class FeedbackSignInTests(_FeedbackTestCase):
+    """Settings > Feedback's "Who can send feedback", the honeypot and the rate limit."""
+
+    def setUp(self):
+        super().setUp()
+        self.name = _field_names(_feedback_settings())["Comments"]
+
+    def _sign_in(self, value):
+        feedback_settings = FeedbackSettings.for_site(Site.objects.get(is_default_site=True))
+        feedback_settings.sign_in = value
+        feedback_settings.save()
+
+    def test_with_sign_in_optional_a_signed_out_reader_sends_anonymous_feedback(self):
+        self._sign_in(FeedbackSettings.SignIn.OPTIONAL)
+
+        page = self.get()
+        response = self.post({self.name: "Hello"})
+
+        self.assertContains(page, "Your feedback will be anonymous.")
+        self.assertContains(page, 'href="/login/?next=%2Ffeedback%2F"')
+        self.assertNotContains(page, "Send my feedback anonymously")
+        self.assertEqual(response.status_code, 302)
         feedback = Feedback.objects.get()
-        self.assertEqual(feedback.referrer, "https://example.gov.uk/content/article/")
-        self.assertEqual(feedback.browser, "Chrome")
-        self.assertFalse(feedback.is_mobile)
+        self.assertIsNone(feedback.user)
+        self.assertEqual((feedback.name, feedback.email, feedback.sender()), ("", "", "Anonymous"))
 
-    def test_the_feedback_type_is_prefilled_from_a_valid_query_param_only(self):
-        for value, expected in (
-            ("content_request", Feedback.FeedbackType.CONTENT_REQUEST),
-            ("not-a-valid-choice", Feedback.FeedbackType.GENERAL),
+    def test_with_sign_in_optional_a_signed_in_reader_chooses(self):
+        self._sign_in(FeedbackSettings.SignIn.OPTIONAL)
+        self.client.force_login(self.user)
+        for anonymous, expected_user, expected_name in (("on", None, ""), (None, self.user, "Jamie Example")):
+            with self.subTest(anonymous=anonymous):
+                Feedback.objects.all().delete()
+                data = {self.name: "Hello"}
+                if anonymous:
+                    data["anonymous"] = anonymous
+                page = self.get()
+                self.post(data)
+
+                self.assertContains(page, "Send my feedback anonymously")
+                self.assertContains(page, "Signed in as")
+                feedback = Feedback.objects.get()
+                self.assertEqual((feedback.user, feedback.name), (expected_user, expected_name))
+
+    def test_always_anonymous_records_no_one_even_when_signed_in(self):
+        self._sign_in(FeedbackSettings.SignIn.ANONYMOUS)
+        self.client.force_login(self.user)
+
+        page = self.get()
+        self.post({self.name: "Hello"})
+
+        self.assertContains(page, "Your feedback is anonymous.")
+        self.assertNotContains(page, "Signed in as")
+        self.assertNotContains(page, "Send my feedback anonymously")
+        feedback = Feedback.objects.get()
+        self.assertIsNone(feedback.user)
+        self.assertEqual((feedback.name, feedback.email), ("", ""))
+
+    def test_a_filled_honeypot_looks_sent_but_saves_nothing(self):
+        self._sign_in(FeedbackSettings.SignIn.ANONYMOUS)
+
+        page = self.get()
+        response = self.post({self.name: "Buy now", "website": "https://spam.example"})
+
+        self.assertContains(page, 'name="website"')
+        self.assertEqual(response["Location"], "/feedback/?submitted=1")
+        self.assertFalse(Feedback.objects.exists())
+
+    @override_settings(FEEDBACK_RATE_LIMIT_PER_HOUR=2)
+    def test_posts_over_the_hourly_limit_are_refused_keeping_what_was_written(self):
+        self._sign_in(FeedbackSettings.SignIn.ANONYMOUS)
+
+        statuses = [self.post({self.name: f"Note {n}"}).status_code for n in range(2)]
+        response = self.post({self.name: "Note 3"})
+
+        self.assertEqual(statuses, [302, 302])
+        self.assertEqual(response.status_code, 429)
+        self.assertContains(response, "You have sent a lot of feedback recently.", status_code=429)
+        self.assertContains(response, ">Note 3</textarea>", status_code=429)
+        self.assertEqual(Feedback.objects.count(), 2)
+
+
+class FeedbackAdminTests(TestCase):
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_superuser("admin", "admin@example.gov.uk", "unused"))
+        self.feedback = Feedback.objects.create(
+            answers=[
+                {"id": "a", "question": "What is missing?", "answer": ""},
+                {"id": "b", "question": "Which parts?", "answer": ["Roles", "Skills"]},
+                {"id": "c", "question": "Anything else?", "answer": "A contacts list\nand <b>more</b>"},
+            ]
+        )
+
+    def test_the_listing_shows_who_sent_it_and_its_first_answer(self):
+        response = self.client.get("/admin/snippets/govuk/feedback/")
+
+        self.assertContains(response, "Anonymous")
+        self.assertContains(response, "Roles, Skills")
+
+    def test_the_listing_searches_the_answers(self):
+        Feedback.objects.create(name="Other", answers=[{"id": "a", "question": "Q", "answer": "Unrelated"}])
+
+        response = self.client.get("/admin/snippets/govuk/feedback/", {"q": "contacts"})
+
+        self.assertContains(response, "Anonymous")
+        self.assertNotContains(response, "Unrelated")
+
+    def test_the_inspect_view_shows_each_question_and_answer_escaped(self):
+        response = self.client.get(f"/admin/snippets/govuk/feedback/inspect/{self.feedback.pk}/")
+
+        self.assertContains(response, "What is missing?")
+        self.assertContains(response, "A contacts list<br>and &lt;b&gt;more&lt;/b&gt;")
+
+    def test_the_csv_export_has_the_answers(self):
+        response = self.client.get("/admin/snippets/govuk/feedback/", {"export": "csv"})
+        content = b"".join(response.streaming_content).decode() if response.streaming else response.content.decode()
+
+        self.assertIn("Which parts?", content)
+        self.assertIn("Roles, Skills", content)
+
+    def test_the_settings_page_offers_every_kind_of_question(self):
+        site = Site.objects.get(is_default_site=True)
+
+        response = self.client.get(f"/admin/settings/govuk/feedbacksettings/{site.pk}/")
+
+        self.assertEqual(response.status_code, 200)
+        for label in (
+            "Text box",
+            "Comments box",
+            "Dropdown",
+            "Radio buttons",
+            "Checkboxes",
+            "Information",
+            "Anyone: always anonymous",
         ):
-            with self.subTest(value), _with_feedback_feature(True):
-                self.client.force_login(self.user)
-                response = self.client.get(f"/feedback/?feedback_type={value}")
-
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.context["form"]["feedback_type"].value(), expected)
-
-    def test_feedback_view_returns_404_when_disabled(self):
-        with _with_feedback_feature(False):
-            response = self.client.get("/feedback/")
-
-        self.assertEqual(response.status_code, 404)
+            self.assertContains(response, label)
 
 
 class FeedbackWagtailHooksTests(SimpleTestCase):
@@ -201,7 +528,7 @@ class FeedbackWagtailHooksTests(SimpleTestCase):
                 index_view.get_edit_url = lambda obj: "/edit/123/"
 
                 title_column = index_view._get_title_column("name")
-                link_url = title_column.get_link_url(Feedback(name="Example", comments="Body"), {})
+                link_url = title_column.get_link_url(Feedback(name="Example"), {})
 
                 self.assertEqual(link_url, expected)
 

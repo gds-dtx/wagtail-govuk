@@ -1,0 +1,8 @@
+{% if item.hint %}<div class="govuk-hint" id="{{ item.id }}-hint">{{ item.hint }}</div>{% endif %}
+{% if item.errors %}
+    <p class="govuk-error-message" id="{{ item.id }}-error">
+        {% for error in item.errors %}
+            <span class="govuk-visually-hidden">Error:</span> {{ error }}
+        {% endfor %}
+    </p>
+{% endif %}

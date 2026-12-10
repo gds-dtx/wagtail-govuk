@@ -249,7 +249,7 @@ def _feedback_url() -> str:
         url = reverse("feedback")
     except NoReverseMatch:  # FEATURE_FEEDBACK off
         return ""
-    return f"{url}?{urlencode({'referrer': reverse('search'), 'feedback_type': 'content_request'})}"
+    return f"{url}?{urlencode({'referrer': reverse('search')})}"
 
 
 def _search_url(**fields) -> str:

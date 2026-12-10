@@ -1,17 +1,22 @@
-
+from django import forms
 from django.conf import settings
 from django.db import models
+from django.template.defaultfilters import linebreaksbr
+from django.utils.html import format_html, format_html_join
 from django.utils.text import Truncator
+from wagtail.admin.panels import FieldPanel
+from wagtail.contrib.settings.models import BaseSiteSetting
+from wagtail.fields import StreamField
+
+from govuk.feedback.blocks import FeedbackQuestionsBlock
+
+
+def _answer_text(answer) -> str:
+    return ", ".join(answer) if isinstance(answer, list) else (answer or "")
 
 
 class Feedback(models.Model):
-    class FeedbackType(models.TextChoices):
-        CORRECTION = "correction", "Correction"
-        FEATURE_SUGGESTION = "feature_suggestion", "Feature suggestion"
-        BUG_REPORT = "bug_report", "Bug report"
-        CONTENT_REQUEST = "content_request", "Content request"
-        GENERAL = "general", "General feedback"
-        OTHER = "other", "Other"
+    """One response to /feedback: each question as it was asked, and its answer."""
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -22,12 +27,8 @@ class Feedback(models.Model):
     )
     name = models.CharField(max_length=255, blank=True)
     email = models.EmailField(blank=True)
-    feedback_type = models.CharField(
-        max_length=40,
-        choices=FeedbackType.choices,
-        default=FeedbackType.GENERAL,
-    )
-    comments = models.TextField()
+    # [{"id", "question", "answer"}]; the answer is a list for checkboxes.
+    answers = models.JSONField(default=list, blank=True)
     referrer = models.CharField(max_length=500, blank=True)
     browser = models.CharField(max_length=255, blank=True)
     is_mobile = models.BooleanField(default=False)
@@ -37,18 +38,81 @@ class Feedback(models.Model):
         ordering = ["-created_at", "-id"]
 
     def __str__(self) -> str:
-        label = self.name or "Unknown user"
-        return f"{label} - {self.get_feedback_type_display()}"
+        return f"Feedback from {self.sender()}"
 
-    def feedback_type_label(self) -> str:
-        return self.get_feedback_type_display()
+    def sender(self) -> str:
+        if self.name:
+            return self.name
+        return "Unknown user" if self.user_id else "Anonymous"
 
-    feedback_type_label.short_description = "Type"
+    sender.short_description = "Name"
 
-    def comments_preview(self) -> str:
-        return Truncator(self.comments).chars(50)
+    def summary(self) -> str:
+        text = next((_answer_text(a.get("answer")) for a in self.answers if a.get("answer")), "")
+        return Truncator(text).chars(50)
 
-    comments_preview.short_description = "Feedback"
+    summary.short_description = "Feedback"
+
+    def answers_text(self) -> str:
+        return "\n\n".join(f"{a.get('question', '')}\n{_answer_text(a.get('answer')) or '-'}" for a in self.answers)
+
+    answers_text.short_description = "Answers"
+
+    def get_answers_display(self):
+        return format_html(
+            '<dl class="w-mb-0">{}</dl>',
+            format_html_join(
+                "",
+                '<dt class="w-font-bold">{}</dt><dd class="w-mb-3">{}</dd>',
+                (
+                    (a.get("question", ""), linebreaksbr(_answer_text(a.get("answer")) or "-", autoescape=True))
+                    for a in self.answers
+                ),
+            ),
+        )
+
+
+class FeedbackSettings(BaseSiteSetting):
+    """Settings > Feedback: the questions /feedback asks, and who may answer.
+
+    Registered in ``wagtail_hooks`` only with ``FEATURE_FEEDBACK``.
+    """
+
+    class SignIn(models.TextChoices):
+        REQUIRED = "required", "Signed-in users only"
+        OPTIONAL = "optional", "Anyone: signing in is optional"
+        ANONYMOUS = "anonymous", "Anyone: always anonymous"
+
+    sign_in = models.CharField(
+        max_length=20,
+        choices=SignIn.choices,
+        default=SignIn.REQUIRED,
+        verbose_name="Who can send feedback",
+        help_text=(
+            "With signing in optional, signed-in users can still choose to send feedback "
+            "anonymously. Anonymous feedback is stored without a name, email address or account."
+        ),
+    )
+    questions = StreamField(
+        FeedbackQuestionsBlock(),
+        blank=True,
+        help_text="The feedback page shows “Page not found” until it has at least one question.",
+    )
+    require_an_answer = models.BooleanField(
+        default=True,
+        verbose_name="Require at least one answer",
+        help_text="When every question is optional, people must still answer one of them.",
+    )
+
+    panels = [
+        FieldPanel("sign_in", widget=forms.RadioSelect),
+        FieldPanel("questions"),
+        FieldPanel("require_an_answer"),
+    ]
+
+    class Meta:
+        verbose_name = "Feedback"
+        verbose_name_plural = "Feedback"
 
 
 class PageUsefulnessVote(models.Model):
@@ -79,7 +143,4 @@ class PageUsefulnessVote(models.Model):
 
     def __str__(self) -> str:
         return f"{self.path} - {self.get_answer_display()}"
-
-
-
 

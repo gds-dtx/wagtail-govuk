@@ -29,6 +29,7 @@ from govuk.features import catalogue_enabled, google_analytics_enabled
 from govuk.models import (
     AnalyticsSettings,
     CapabilityFrameworkWordingSettings,
+    FeedbackSettings,
     SidebarSettings,
 )
 
@@ -113,6 +114,7 @@ if settings.FEATURE_FLAGS.get("SKILLS"):
 
 if settings.FEATURE_FLAGS.get("FEEDBACK"):
     _register_snippet_if_needed(FeedbackViewSet)
+    register_setting(FeedbackSettings, icon="mail", order=9)
 if catalogue_enabled():
     _register_snippet_if_needed(ContentCatalogueViewSetGroup)
 if google_analytics_enabled():

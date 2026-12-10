@@ -127,7 +127,7 @@ class SearchPageTests(WithFakeModel):
         _, after = html.split('<h3 class="govuk-heading-m govuk-!-margin-top-3">Cannot find what you need?</h3>')
         # Its own referrer, so the question in this page's address is not sent with it.
         self.assertIn(
-            '<a class="govuk-link" href="/feedback/?referrer=%2Fsearch%2F&amp;feedback_type=content_request">'
+            '<a class="govuk-link" href="/feedback/?referrer=%2Fsearch%2F">'
             "Tell us what is missing.</a>",
             after,
         )
