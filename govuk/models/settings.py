@@ -667,6 +667,28 @@ class MaintenanceModeSettings(BaseSiteSetting):
         verbose_name_plural = "Maintenance mode"
 
 
+@register_setting(icon="lock", order=7)
+class SiteAccessSettings(BaseSiteSetting):
+    """Who may see the site; read by ``SignInRequiredMiddleware``.
+
+    Not a Wagtail privacy setting on the home page: that makes every page
+    non-public, which empties the catalogue listings and keeps pages out of the
+    content index, AI search and MCP.
+    """
+
+    require_sign_in = models.BooleanField(
+        default=False,
+        verbose_name="Require sign-in",
+        help_text="Only signed-in users can see the site. Everyone else is sent to sign in.",
+    )
+
+    panels = [FieldPanel("require_sign_in")]
+
+    class Meta:
+        verbose_name = "Site access"
+        verbose_name_plural = "Site access"
+
+
 @register_setting(icon="redirect")
 class AuthenticatedRedirectSettings(ClusterableModel, BaseSiteSetting):
     panels = [

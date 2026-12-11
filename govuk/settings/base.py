@@ -277,6 +277,8 @@ MIDDLEWARE = [
     # request.user and let signed-in staff through; after AdminOIDCLoginMiddleware
     # so an admin visitor is still redirected to sign in rather than closed out.
     "govuk.middleware.MaintenanceModeMiddleware",
+    # After maintenance, so a closed site shows its 503 rather than a sign-in.
+    "govuk.middleware.SignInRequiredMiddleware",
     "govuk.middleware.AuthenticatedUserRedirectMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",

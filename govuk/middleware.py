@@ -332,3 +332,72 @@ class MaintenanceModeMiddleware:
             )
         )
         return response
+
+
+class SignInRequiredMiddleware:
+    """Send readers who are not signed in to sign in, while Site access requires it.
+
+    Pages stay public as far as Wagtail knows, so the listings, content index,
+    AI search and MCP carry on as normal for whoever is let in. The AI search
+    service needs a token Django only mints while serving /search/, and MCP has
+    its own sign-in, so neither needs closing here.
+    """
+
+    # Sign-in and what it needs. /.well-known/ holds the MCP OAuth documents,
+    # read by its clients before anyone has signed in.
+    EXEMPT_PREFIXES = (
+        "/login/",
+        "/accounts/",
+        "/admin/",
+        "/django-admin/",
+        "/_util/",
+        "/static/",
+        "/assets/",
+        "/gen/",
+        "/.well-known/",
+        "/api/health/",
+    )
+    EXEMPT_PATHS = (
+        "/login",
+        "/accounts",
+        "/admin",
+        "/django-admin",
+        "/_util",
+        "/static",
+        "/assets",
+        "/gen",
+        "/api/health",
+        "/robots.txt",
+    )
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.user.is_authenticated or self._exempt(request):
+            return self.get_response(request)
+
+        from django.contrib.auth.views import redirect_to_login
+
+        from govuk.models import SiteAccessSettings
+
+        site = Site.find_for_request(request)
+        access = SiteAccessSettings.for_site(site) if site else None
+        if not (access and access.require_sign_in):
+            return self.get_response(request)
+        return redirect_to_login(request.get_full_path())
+
+    def _exempt(self, request) -> bool:
+        path = request.path
+        if path in self.EXEMPT_PATHS or path.startswith(self.EXEMPT_PREFIXES):
+            return True
+        # API clients send a token, not a session; DRF verifies it or answers 401.
+        return path.startswith("/api/") and self._has_bearer_token(request)
+
+    @staticmethod
+    def _has_bearer_token(request) -> bool:
+        from rest_framework.authentication import get_authorization_header
+
+        scheme = settings.OIDC_TOKEN_AUTH.get("AUTH_HEADER_TYPE", "Bearer")
+        parts = get_authorization_header(request).split()
+        return bool(parts) and parts[0].lower() == scheme.encode().lower()
