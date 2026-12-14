@@ -164,32 +164,6 @@
     --app-tag-text: #0f385c;
     --app-tag-background: #d2e2f1;
 }
-/* A primary card's corner, over the bar and the right border, with a star in it. */
-.app-catalogue-card--primary::before,
-.app-catalogue-card--primary::after {
-    position: absolute;
-    top: -5px;
-    right: -1px;
-    content: "";
-    pointer-events: none;
-    forced-color-adjust: none;
-}
-.app-catalogue-card--primary::before {
-    width: 36px;
-    height: 34px;
-    background-color: var(--app-card-colour);
-    clip-path: polygon(0 0, 100% 0, 100% 100%);
-}
-/* A drawn star, not the ★ character, whose size varies by font.
-   Centred 12px in from the corner's top and right, the middle of its inscribed circle. */
-.app-catalogue-card--primary::after {
-    top: -2px;
-    right: 2px;
-    width: 16px;
-    height: 16px;
-    background-color: var(--app-card-star);
-    clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
-}
 @media (forced-colors: active) {
     .app-catalogue-card--primary::before {
         background-color: CanvasText;
