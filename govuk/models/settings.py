@@ -671,9 +671,9 @@ class MaintenanceModeSettings(BaseSiteSetting):
 class SiteAccessSettings(BaseSiteSetting):
     """Who may see the site; read by ``SignInRequiredMiddleware``.
 
-    Not a Wagtail privacy setting on the home page: that makes every page
-    non-public, which empties the catalogue listings and keeps pages out of the
-    content index, AI search and MCP.
+    Different from e.g. a Wagtail privacy setting on the home page.
+    That method causes every page to be made non-public, which empties the catalogue
+    listings and keeps pages out of the content index, AI search and MCP.
     """
 
     require_sign_in = models.BooleanField(
