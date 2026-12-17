@@ -141,6 +141,7 @@ from .settings import (
     MaintenanceModeSettings,
     PhaseBannerSettings,
     SearchSettings,
+    SiteAccessSettings,
 )
 from .signing import JWTGenerationError, SecretTextarea
 from .tags import (
@@ -246,6 +247,7 @@ __all__ = [
     "PhaseBannerSettings",
     "RELATED_ROLES_COUNT",
     "RoleRenderingMixin",
+    "SiteAccessSettings",
     "SCS_GRADE_CHOICES",
     "SIGNING_ALGORITHM_CHOICES",
     "SIGNING_ALGORITHM_EDDSA",
