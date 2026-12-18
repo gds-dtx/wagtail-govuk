@@ -126,11 +126,7 @@
                         </a>
                     </div>
                     {% if search_settings.search_location == "header" %}
-                        {% if ai_search %}
-                            {% if ai_search.toggle %}{% include "ai_search/includes/toggle.html" with area=ai_search %}{% endif %}
-                        {% else %}
-                            {% include "includes/site_search.html" %}
-                        {% endif %}
+                        {% include "includes/header_search.html" %}
                     {% endif %}
                     {% if customise_settings.sign_in_location == "header" %}
                         <div class="app-header__sign-in">
@@ -149,11 +145,24 @@
                      class="govuk-service-navigation {% if hero.hero_is_combined %}govuk-service-navigation--inverse{% endif %}"
                      data-module="govuk-service-navigation">
                 <div class="govuk-width-container">
-                    <div class="govuk-service-navigation__container">
+                    {% comment %}
+                        With the service name in this bar the search comes before
+                        the menu, so on a phone it sits above the Menu toggle
+                        rather than below a list the menu can make long (it holds
+                        the framework sidebar there). From tablet the CSS puts it
+                        back at the end of the row.
+                    {% endcomment %}
+                    {% if customise_settings.service_name_location == "navigation" and search_settings.search_location == "navigation" %}
+                        {% firstof True as search_first %}
+                    {% endif %}
+                    <div class="govuk-service-navigation__container{% if search_first %} app-service-navigation__container--search-first{% endif %}">
                         {% if customise_settings.service_name_location == "navigation" and current_site.site_name %}
                             <span class="govuk-service-navigation__service-name">
                                 <a href="{{ customise_settings.service_name_link|default:'/' }}" class="govuk-service-navigation__link">{% block service_name %}{{ current_site.site_name|cut:"GOV.UK" }}{% endblock %}</a>
                             </span>
+                        {% endif %}
+                        {% if search_first %}
+                            {% include "includes/header_search.html" %}
                         {% endif %}
                         {% comment %}
                             A site with nothing in its menu and no sign-in link leaves this
@@ -161,9 +170,14 @@
                             toggle below its breakpoint. That gave every narrow-screen page a
                             Menu button that reported aria-expanded="true" and revealed
                             nothing. Only render the navigation when it would hold something.
+                            The framework sidebar's links count only below tablet, where
+                            they are shown, so a menu holding nothing else goes from there.
                         {% endcomment %}
                         {% if service_navigation_items or customise_settings.sign_in_location == "navigation" or customise_settings.sign_in_location == "hidden" and request.user.is_authenticated %}
-                            <nav aria-label="Menu" class="govuk-service-navigation__wrapper">
+                            {% firstof True as menu_has_site_items %}
+                        {% endif %}
+                        {% if menu_has_site_items or role_navigation %}
+                            <nav aria-label="Menu" class="govuk-service-navigation__wrapper{% if not menu_has_site_items %} app-service-navigation__wrapper--mobile-only{% endif %}">
                                 <button type="button"
                                         class="govuk-service-navigation__toggle govuk-js-service-navigation-toggle"
                                         aria-controls="navigation"
@@ -177,6 +191,9 @@
                                                {% if item.is_active %}aria-current="page"{% endif %}>{{ item.title }}</a>
                                         </li>
                                     {% endfor %}
+                                    {% if role_navigation %}
+                                        {% include "includes/role_navigation_menu.html" %}
+                                    {% endif %}
                                     {% if request.user.is_authenticated %}
                                         {% comment %}
                                             "Hidden" hides the sign in link for
@@ -206,12 +223,8 @@
                             navigation bar whenever it is placed there, even on a
                             site whose menu would otherwise be empty.
                         {% endcomment %}
-                        {% if search_settings.search_location == "navigation" %}
-                            {% if ai_search %}
-                                {% if ai_search.toggle %}{% include "ai_search/includes/toggle.html" with area=ai_search %}{% endif %}
-                            {% else %}
-                                {% include "includes/site_search.html" %}
-                            {% endif %}
+                        {% if search_settings.search_location == "navigation" and not search_first %}
+                            {% include "includes/header_search.html" %}
                         {% endif %}
                     </div>
                 </div>

@@ -511,6 +511,13 @@ main > :nth-last-child(1 of .section-cards-container) {
   }
 }
 
+/* The Design System's link is inline and the name an inline-table, so once a
+   long name wraps the hover line and focus box cover only its first line.
+   As one box they cover the logo and every line of the name. */
+.govuk-header__homepage-link:has(.govuk-header__product-name) {
+    display: inline-block;
+}
+
 .govuk-header__logo--ukgov {
     width: 35px;
     height: 30px;
@@ -712,44 +719,45 @@ main > :nth-last-child(1 of .section-cards-container) {
     align-self: stretch;
 }
 
+/* From tablet the box shares the row while it fits and takes a row of its own
+   when it doesn't. Free space is shared per row: in a shared row the menu's
+   999 shares leave the box at about its 18rem basis; alone, it takes it all. */
 @media (min-width: 40.0625em) {
+    .govuk-service-navigation__container:has(> .app-site-search) {
+        column-gap: 20px;
+    }
+
+    .govuk-service-navigation__container:has(> .app-site-search) > .govuk-service-navigation__service-name,
+    .govuk-service-navigation__container:has(> .app-site-search) > .govuk-service-navigation__wrapper {
+        flex-grow: 999;
+    }
+
     .govuk-service-navigation .app-site-search {
+        flex: 1 1 18rem;
         align-self: center;
-        margin-top: 0;
-        margin-bottom: 0;
+        margin-top: 7px;
+        margin-bottom: 7px;
+        container: app-navigation-search / inline-size;
+    }
+
+    /* Wider than its basis only when alone on its row: sit 15px clear of the
+       links above and the bar's foot, not centred as in a shared row. */
+    @container app-navigation-search (min-width: 19rem) {
+        .app-site-search__form {
+            margin-top: -7px;
+            margin-bottom: 8px;
+        }
     }
 }
 
 @media (min-width: 48.0625em) {
-    .govuk-service-navigation .govuk-service-navigation__container:has(.app-site-search) .govuk-service-navigation__wrapper {
-        flex-grow: 0;
-    }
-
-    .govuk-service-navigation .app-site-search {
-        flex: 1 1 16rem;
-        min-width: 16rem;
-        max-width: 20rem;
-        margin-top: 7px;
-        margin-bottom: 7px;
-    }
-
     .govuk-service-navigation__container {
         column-gap: 20px;
     }
 }
 
-@media (max-width: 48.0525em) {
-    .govuk-service-navigation .app-site-search {
-        width: 100%;
-    }
-}
-
 .role-nav {
     display: none;
-}
-
-.role-nav,
-.app-role-nav-menu .govuk-details__text {
     font-family: "GDS Transport", arial, sans-serif;
     font-weight: normal;
     font-size: 1rem;
@@ -832,6 +840,39 @@ main > :nth-last-child(1 of .section-cards-container) {
     color: var(--govuk-text-colour, #0b0c0c);
     background-color: var(--govuk-focus-colour, #fd0);
     border-left-color: var(--govuk-focus-colour, #fd0);
+}
+
+/* The sidebar's links in the service navigation's menu, below tablet only. */
+.govuk-service-navigation__item.app-role-nav-menu__item {
+    margin-top: 5px;
+    margin-bottom: 5px;
+}
+
+.app-role-nav-menu__title {
+    display: block;
+    margin: 20px 0 5px;
+    font-weight: 700;
+    color: inherit;
+}
+
+.app-role-nav-menu__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+@media (min-width: 40.0625em) {
+    .govuk-service-navigation__item.app-role-nav-menu__item,
+    .app-role-nav-menu__group,
+    .app-service-navigation__wrapper--mobile-only {
+        display: none;
+    }
+
+    /* Search is first in the source for phones; put it back at the end. */
+    .app-service-navigation__container--search-first > .govuk-service-navigation__service-name,
+    .app-service-navigation__container--search-first > .govuk-service-navigation__wrapper {
+        order: -1;
+    }
 }
 
 .mobile-homepage {
@@ -971,9 +1012,7 @@ main > :nth-last-child(1 of .section-cards-container) {
     bottom: 20px;
 }
 
-/* In the flow wherever the framework sidebar is not, else it floats over
-   the content. */
-@media (max-width: 48.0525em) {
+@media (max-width: 40.0525em) {
     #back-to-top.back-to-top--visible {
         position: static;
         margin: 10px 15px 20px;
@@ -987,8 +1026,7 @@ main > :nth-last-child(1 of .section-cards-container) {
     margin-right: 0.3em;
 }
 
-/* Framework breadcrumbs stand in for the sidebar, so they go when it shows. */
-@media (min-width: 48.0625em) {
+@media (min-width: 40.0625em) {
     .app-breadcrumbs--mobile-only {
         display: none;
     }
@@ -1011,9 +1049,7 @@ main > :nth-last-child(1 of .section-cards-container) {
     }
 }
 
-/* Desktop, not tablet: a quarter column narrower than this (as at 200% zoom
-   on a 1440px screen) squeezes the role names, so the menu serves instead. */
-@media (min-width: 48.0625em) {
+@media (min-width: 40.0625em) {
     .role-nav {
         display: block;
         float: left;
@@ -1021,13 +1057,10 @@ main > :nth-last-child(1 of .section-cards-container) {
         box-sizing: border-box;
     }
 
-    .app-role-nav-menu,
     .mobile-homepage {
         display: none;
     }
-}
 
-@media (min-width: 40.0625em) {
     .role-level-header {
         font-size: 1.7rem;
     }

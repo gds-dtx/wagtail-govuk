@@ -1,0 +1,5 @@
+{% if ai_search %}
+    {% if ai_search.toggle %}{% include "ai_search/includes/toggle.html" with area=ai_search %}{% endif %}
+{% else %}
+    {% include "includes/site_search.html" %}
+{% endif %}
