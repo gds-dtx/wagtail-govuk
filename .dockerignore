@@ -1,4 +1,11 @@
-.git/
-*.env
-__pycache__/
+*
+!govuk/
+!manage.py
+!pyproject.toml
+!README.md
+!LICENCE
+
 govuk/tests/
+**/__pycache__/
+**/*.py[cod]
+**/.DS_Store
