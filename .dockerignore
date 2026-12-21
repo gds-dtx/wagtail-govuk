@@ -1,4 +1,13 @@
-.git/
-*.env
-__pycache__/
+# Allowlist: only what the image builds from, so local files (.env*, .venv*,
+# db.sqlite3, media/, certs/, ...) never reach the build context.
+*
+!govuk/
+!manage.py
+!pyproject.toml
+!README.md
+!LICENCE
+
 govuk/tests/
+**/__pycache__/
+**/*.py[cod]
+**/.DS_Store
