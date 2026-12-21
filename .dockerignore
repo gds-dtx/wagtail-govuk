@@ -1,5 +1,3 @@
-# Allowlist: only what the image builds from, so local files (.env*, .venv*,
-# db.sqlite3, media/, certs/, ...) never reach the build context.
 *
 !govuk/
 !manage.py
