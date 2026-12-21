@@ -1,9 +1,11 @@
 from unittest.mock import patch
 
+from django.contrib.auth.models import Group
 from django.test import TestCase, override_settings
-from wagtail.models import Site
+from wagtail.models import PageViewRestriction, Site
 
 from govuk.api import DEFAULT_API_REPOSITORY_URL, _get_api_version
+from govuk.authentication import TokenUser
 from govuk.models import (
     ContentDiscoverySettings,
     ContentDiscoverySource,
@@ -13,7 +15,7 @@ from govuk.models import (
     FrameworkSkillsPage,
     GovukTag,
 )
-from govuk.tests.helpers import feature_flags
+from govuk.tests.helpers import feature_flags, publish_page
 
 
 class ApiMetaAssertionsMixin:
@@ -262,6 +264,31 @@ class PagesApiWithoutTheFrameworkTests(TestCase):
         self.assertEqual(
             self.client.get(f"/api/pages/{self.framework_page.id}/").status_code, 404
         )
+
+
+class PagesApiTokenCallerTests(TestCase):
+    def setUp(self):
+        publish_page("Open page", "<p>Open.</p>")
+        restricted = publish_page("Staff page", "<p>Staff.</p>")
+        restriction = PageViewRestriction.objects.create(
+            page=restricted, restriction_type=PageViewRestriction.GROUPS
+        )
+        restriction.groups.add(Group.objects.create(name="Staff"))
+
+        patcher = patch(
+            "govuk.authentication.InternalAccessJWTAuthentication.authenticate",
+            return_value=(TokenUser({"sub": "user-123"}), {}),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_group_restricted_page_is_left_out_rather_than_a_500(self):
+        response = self.client.get("/api/pages/", HTTP_AUTHORIZATION="Bearer token")
+
+        self.assertEqual(response.status_code, 200)
+        slugs = {item["meta"]["slug"] for item in response.json()["items"]}
+        self.assertIn("open-page", slugs)
+        self.assertNotIn("staff-page", slugs)
 
 
 class ExternalContentApiTests(ApiMetaAssertionsMixin, TestCase):
