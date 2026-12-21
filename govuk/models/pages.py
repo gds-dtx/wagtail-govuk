@@ -36,13 +36,7 @@ from .panels import (
     page_settings_panels,
 )
 from .raw_html import sanitise_raw_html
-from .tags import (
-    ContentPageTag,
-    ExternalContentItemTag,
-    FrameworkContentPageTag,
-    FrameworkMainPageTag,
-    GovukTag,
-)
+from .tags import ExternalContentItemTag, GovukTag
 
 
 class HeroStyle(models.TextChoices):
@@ -640,21 +634,9 @@ class TagListingsPage(HeroStyleMixin, BreadcrumbMixin, Page):
                 ).values_list("tag_id", flat=True)
             )
 
-        # Keyed by model rather than indexed by position: the framework page
-        # querysets are not there at all on a site without the framework, and a
-        # fixed ``page_querysets[2]`` made that an IndexError -- a 500 on every
-        # tag listing page rather than a listing without the framework's pages
-        # in it.
-        from .framework.pages import FrameworkContentPage, FrameworkMainPage
-
-        through_models = {
-            ContentPage: ContentPageTag,
-            FrameworkMainPage: FrameworkMainPageTag,
-            FrameworkContentPage: FrameworkContentPageTag,
-        }
         page_querysets = self._page_listing_querysets(tag_ids=tag_ids, request=request)
         for page_queryset in page_querysets:
-            through_model = through_models[page_queryset.model]
+            through_model = page_queryset.model._meta.get_field("tags").through
             page_ids = list(page_queryset.values_list("id", flat=True))
             if page_ids:
                 available_tag_ids.update(
