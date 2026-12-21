@@ -13,6 +13,7 @@ from govuk.models import (
     GovukTag,
     TagListingsPage,
 )
+from govuk.tests.catalogue_helpers import catalogue_flags, make_content_main_page
 from govuk.tests.helpers import feature_flags
 
 
@@ -521,3 +522,32 @@ class TagListingsWithoutTheFrameworkTests(TestCase):
 
         self.assertIn(self.alpha_tag, available_tags)
         self.assertEqual(self.client.get(self.listings_page.url).status_code, 200)
+
+
+@override_settings(FEATURE_FLAGS=catalogue_flags())
+class TagListingsWithTheCatalogueTests(TestCase):
+    def setUp(self):
+        root_page = Site.objects.get(is_default_site=True).root_page.specific
+        self.alpha_tag = GovukTag.objects.create(slug="alpha", name="Alpha")
+        self.beta_tag = GovukTag.objects.create(slug="beta", name="Beta")
+
+        self.listings_page = root_page.add_child(
+            instance=TagListingsPage(title="Tagged listings", slug="tagged-listings")
+        )
+        self.listings_page.tags.add(self.alpha_tag)
+        self.listings_page.save_revision().publish()
+
+        self.main_page = make_content_main_page(root_page)
+        self.main_page.tags.add(self.alpha_tag, self.beta_tag)
+        self.main_page.save_revision().publish()
+
+    def test_the_page_renders_with_a_content_main_page_tagged(self):
+        response = self.client.get(self.listings_page.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            self.beta_tag,
+            self.listings_page._available_filter_tags(
+                tag_ids=self.listings_page._configured_tag_ids()
+            ),
+        )
