@@ -55,6 +55,13 @@ class TokenUser:
     def is_anonymous(self) -> bool:
         return False
 
+    @property
+    def groups(self):
+        # Wagtail reads this when a page has a group view restriction.
+        from django.contrib.auth.models import Group
+
+        return Group.objects.none()
+
     def get_username(self) -> str:
         return self.username
 
