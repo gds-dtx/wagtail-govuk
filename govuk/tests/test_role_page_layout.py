@@ -1,10 +1,13 @@
 import re
 from datetime import date
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
 from django.db import connection
 from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils.text import slugify
+from wagtail.admin.admin_url_finder import AdminURLFinder
 from wagtail.models import Site
 
 from govuk.models import (
@@ -608,3 +611,37 @@ class RoleLeadParagraphTests(TestCase):
 
         self.assertEqual(content.count("What an IT service manager does"), 2)
 
+
+
+@override_settings(FEATURE_FLAGS=feature_flags(skills=True))
+class RolePageEditLinkTests(TestCase):
+    def setUp(self):
+        root_page = Site.objects.get(is_default_site=True).root_page.specific
+        self.main_page = make_framework_main_page(root_page)
+        self.role = GovukRole.objects.create(title="Data analyst", family="Data")
+
+    def _edit_links(self, user, url):
+        self.client.force_login(user)
+        html = self.client.get(url).content.decode()
+        self.assertIn('href="/admin/">Admin<', html)
+        return re.findall(r'href="([^"]+)">Edit this page<', html)
+
+    def test_a_role_page_links_to_the_role_and_the_main_page_to_itself(self):
+        user = get_user_model().objects.create_superuser("admin", password="password")
+
+        self.assertEqual(
+            self._edit_links(user, role_url(self.main_page, self.role)),
+            [AdminURLFinder(user).get_edit_url(self.role)],
+        )
+        self.assertEqual(
+            self._edit_links(user, self.main_page.url),
+            [f"/admin/pages/{self.main_page.id}/edit/"],
+        )
+
+    def test_no_link_without_permission_to_edit_roles(self):
+        user = get_user_model().objects.create_user("viewer", password="password")
+        group = Group.objects.create(name="Admin only")
+        group.permissions.add(Permission.objects.get(codename="access_admin"))
+        user.groups.add(group)
+
+        self.assertEqual(self._edit_links(user, role_url(self.main_page, self.role)), [])

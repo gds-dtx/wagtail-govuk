@@ -366,11 +366,13 @@
                                         <li class="govuk-footer__inline-list-item">
                                             <a class="govuk-footer__link" href="/admin/">Admin</a>
                                         </li>
-                                        {% if self.id %}
-                                            <li class="govuk-footer__inline-list-item">
-                                                <a class="govuk-footer__link" href="/admin/pages/{{ self.id }}/edit/">Edit this page</a>
-                                            </li>
-                                        {% endif %}
+                                        {% block edit_link %}
+                                            {% if self.id %}
+                                                <li class="govuk-footer__inline-list-item">
+                                                    <a class="govuk-footer__link" href="/admin/pages/{{ self.id }}/edit/">Edit this page</a>
+                                                </li>
+                                            {% endif %}
+                                        {% endblock %}
                                     {% endif %}
                                     <li class="govuk-footer__inline-list-item">
                                         <a class="govuk-footer__link" href="{% url 'account_profile' %}">Profile</a>
