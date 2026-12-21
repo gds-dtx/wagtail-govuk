@@ -4,6 +4,7 @@ from django.test import TestCase, override_settings
 from wagtail.models import Site
 
 from govuk.api import DEFAULT_API_REPOSITORY_URL, _get_api_version
+from govuk.authentication import TokenUser
 from govuk.models import (
     ContentDiscoverySettings,
     ContentDiscoverySource,
@@ -409,6 +410,32 @@ class ExternalContentApiTests(ApiMetaAssertionsMixin, TestCase):
         self.assertEqual(combined_response.status_code, 200)
         combined_ids = {item["id"] for item in combined_response.json()["items"]}
         self.assertEqual(combined_ids, {self.source_one.id})
+
+    def test_private_items_are_listed_and_counted_only_for_token_callers(self):
+        private_item = ExternalContentItem.objects.create(
+            source=self.source_two,
+            url="https://example.gov.uk/articles/private",
+            title="Private content",
+            private=True,
+        )
+
+        def listed(**headers):
+            items = self.client.get("/api/externalcontent/items/", **headers).json()
+            sources = self.client.get("/api/externalcontent/sources/", **headers).json()
+            counts = {source["id"]: source["item_count"] for source in sources["items"]}
+            return {item["url"] for item in items["items"]}, counts[self.source_two.id]
+
+        urls, count = listed()
+        self.assertNotIn(private_item.url, urls)
+        self.assertEqual(count, 1)
+
+        with patch(
+            "govuk.authentication.InternalAccessJWTAuthentication.authenticate",
+            return_value=(TokenUser({"sub": "user-123"}), {}),
+        ):
+            urls, count = listed(HTTP_AUTHORIZATION="Bearer token")
+        self.assertIn(private_item.url, urls)
+        self.assertEqual(count, 2)
 
     def test_sources_and_items_endpoints_are_paginated(self):
         for idx in range(3, 19):

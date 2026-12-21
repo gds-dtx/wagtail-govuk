@@ -286,6 +286,14 @@ def _filter_parameter(request, name: str) -> str:
     return (request.query_params.get(name) or "").replace("\x00", "").strip()
 
 
+def _listed_items_filter(request, prefix: str = "") -> Q:
+    """Items the caller may see: private ones only with a token, as in site search."""
+    listed = Q(**{f"{prefix}hidden": False})
+    if not request.user.is_authenticated:
+        listed &= Q(**{f"{prefix}private": False})
+    return listed
+
+
 class ExternalContentSourcesAPIView(AuthenticatedAPIViewSetMixin, generics.ListAPIView):
     permission_classes = [AllowAny]
     serializer_class = ExternalContentSourceSerializer
@@ -319,7 +327,9 @@ class ExternalContentSourcesAPIView(AuthenticatedAPIViewSetMixin, generics.ListA
             queryset.annotate(
                 item_count=Count(
                     "external_content_items",
-                    filter=Q(external_content_items__hidden=False),
+                    filter=_listed_items_filter(
+                        self.request, prefix="external_content_items__"
+                    ),
                     distinct=True,
                 )
             )
@@ -334,7 +344,9 @@ class ExternalContentItemsAPIView(AuthenticatedAPIViewSetMixin, generics.ListAPI
     pagination_class = ExternalContentPagination
 
     def get_queryset(self):
-        queryset = ExternalContentItem.objects.filter(hidden=False)
+        queryset = ExternalContentItem.objects.filter(
+            _listed_items_filter(self.request)
+        )
 
         raw_tag_filter = _filter_parameter(self.request, "tag").lower()
         if raw_tag_filter:
