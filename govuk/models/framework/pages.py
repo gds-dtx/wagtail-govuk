@@ -506,6 +506,7 @@ class RoleRenderingMixin:
 
         family = (role.family or "").strip()
         return {
+            "role": role,
             "page_heading": role.title,
             "role_sections": [section],
             "skills_index_url": skills_page.url if skills_page else "",

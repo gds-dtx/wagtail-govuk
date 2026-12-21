@@ -1,5 +1,5 @@
 {% extends "wagtailcore/page.html" %}
-{% load wagtailcore_tags govuk_filters %}
+{% load wagtailadmin_tags wagtailcore_tags govuk_filters %}
 {% comment %}
     The heading sits beside the side navigation rather than in the site hero,
     which is how the Capability Framework lays a role page out.
@@ -12,6 +12,14 @@
 {% endcomment %}
 {% block title %}{{ page_heading|default:self.title }}{% endblock %}
 {% block page_hero %}{% endblock %}
+{% block edit_link %}
+    {% admin_edit_url role as role_edit_url %}
+    {% if role_edit_url %}
+        <li class="govuk-footer__inline-list-item">
+            <a class="govuk-footer__link" href="{{ role_edit_url }}">Edit this page</a>
+        </li>
+    {% endif %}
+{% endblock %}
 {% block content %}
     <div class="govuk-width-container govuk-!-margin-bottom-6">
         <div class="govuk-grid-row">
